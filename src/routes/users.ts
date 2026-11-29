@@ -7,6 +7,7 @@ import { conflict } from '../lib/errors';
 import { searchLimiter } from '../middleware/rateLimit';
 import { getConnections, getRelations, getSelf } from '../services/invites';
 import { deleteAccount } from '../services/account';
+import { hasPassword } from '../services/auth';
 
 const router = Router();
 router.use(requireAuth);
@@ -68,6 +69,11 @@ router.get('/search', searchLimiter, async (req, res) => {
   const relations = await getRelations(self, found);
 
   res.json(found.map(({ email, ...user }) => ({ ...user, relation: relations.get(user.id) ?? 'none' })));
+});
+
+// Whether this account signs in with a password (false for Google-only accounts): decides if "Change password" applies.
+router.get('/me/security', async (req, res) => {
+  res.json({ hasPassword: await hasPassword(me(req).id) });
 });
 
 // Live "is this username free?" check for the profile form.

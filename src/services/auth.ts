@@ -6,7 +6,7 @@ import { sendPasswordResetEmail } from '../lib/mailer';
 import { prisma, ownUser } from '../lib/prisma';
 import { HttpError, badRequest, conflict, notFound, unauthorized } from '../lib/errors';
 
-import { issueTokens } from '../lib/tokens';
+import { issueTokens, revokeOtherSessions } from '../lib/tokens';
 
 // Accounts created through Google have no password. Machine-readable so the UI can react to it.
 export const GOOGLE_ACCOUNT_CODE = 'GOOGLE_ACCOUNT';
@@ -133,4 +133,21 @@ export async function resetPassword(token: string, password: string) {
     where: { userId: user.id },
     data: { revokedAt: new Date(), revokedReason: 'family' },
   });
+}
+
+export const hasPassword = async (userId: string) =>
+  !googleOnly((await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { password: true } })));
+
+/** Signed-in password change. Other devices are signed out; the device that made the change stays signed in. */
+export async function changePassword(userId: string, input: { currentPassword: string; newPassword: string; refreshToken?: string }) {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user) throw notFound('User not found');
+  if (googleOnly(user)) {
+    throw new HttpError(400, 'Your account uses Google sign-in, so it has no password to change.', GOOGLE_ACCOUNT_CODE);
+  }
+  if (!(await bcrypt.compare(input.currentPassword, user.password!))) throw badRequest('Your current password is incorrect');
+  if (input.currentPassword === input.newPassword) throw badRequest('Choose a new password that is different from the current one');
+
+  await prisma.user.update({ where: { id: userId }, data: { password: await bcrypt.hash(input.newPassword, 10) } });
+  await revokeOtherSessions(userId, input.refreshToken);
 }

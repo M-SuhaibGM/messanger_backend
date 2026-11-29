@@ -63,6 +63,16 @@ const revokeFamily = (familyId: string) =>
     data: { revokedAt: new Date(), revokedReason: 'family' },
   });
 
+/** Sign the user out everywhere except the session that owns `keepRaw` (the device that is changing the password). */
+export async function revokeOtherSessions(userId: string, keepRaw?: string) {
+  const keep = keepRaw ? await prisma.refreshToken.findUnique({ where: { tokenHash: sha256(keepRaw) } }) : null;
+  const keepFamily = keep && keep.userId === userId ? keep.familyId : null;
+  await prisma.refreshToken.updateMany({
+    where: { userId, ...notRevoked, ...(keepFamily ? { familyId: { not: keepFamily } } : {}) },
+    data: { revokedAt: new Date(), revokedReason: 'family' },
+  });
+}
+
 /** Exchange a refresh token for a new access + refresh token (rotation with reuse detection). */
 export async function rotateRefreshToken(raw: string) {
   const record = await prisma.refreshToken.findUnique({ where: { tokenHash: sha256(raw) } });

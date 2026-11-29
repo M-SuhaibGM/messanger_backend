@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { validate } from '../middleware/validate';
 import { authLimiter } from '../middleware/rateLimit';
 import { requireAuth, me } from '../middleware/auth';
-import { loginUser, loginWithGoogle, registerUser, requestPasswordReset, resetPassword } from '../services/auth';
+import { changePassword, loginUser, loginWithGoogle, registerUser, requestPasswordReset, resetPassword } from '../services/auth';
 import { revokeRefreshToken, rotateRefreshToken } from '../lib/tokens';
 import { prisma, ownUser } from '../lib/prisma';
 import { unauthorized } from '../lib/errors';
@@ -83,6 +83,27 @@ router.post('/logout', validate(z.object({ refreshToken: z.string().optional() }
   if (req.body.refreshToken) await revokeRefreshToken(req.body.refreshToken);
   res.json({ ok: true });
 });
+
+router.post(
+  '/change-password',
+  authLimiter,
+  requireAuth,
+  validate(
+    z.object({
+      currentPassword: z.string().min(1, 'Enter your current password').max(128),
+      newPassword: z
+        .string()
+        .min(8, 'Password must be at least 8 characters')
+        .max(128)
+        .refine((v) => /[A-Za-z]/.test(v) && /\d/.test(v), 'Password must contain at least one letter and one number'),
+      refreshToken: z.string().min(10).optional(),
+    }),
+  ),
+  async (req, res) => {
+    await changePassword(me(req).id, req.body);
+    res.json({ ok: true });
+  },
+);
 
 router.get('/me', requireAuth, async (req, res) => {
   const user = await prisma.user.findUnique({ where: { id: me(req).id }, ...ownUser });
