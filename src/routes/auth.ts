@@ -1,0 +1,68 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { validate } from '../middleware/validate';
+import { authLimiter } from '../middleware/rateLimit';
+import { requireAuth, me } from '../middleware/auth';
+import { loginUser, loginWithGoogle, registerUser } from '../services/auth';
+import { revokeRefreshToken, rotateRefreshToken } from '../lib/tokens';
+import { prisma, publicUser } from '../lib/prisma';
+import { unauthorized } from '../lib/errors';
+
+const router = Router();
+
+const email = z.string().trim().toLowerCase().email('Enter a valid email');
+
+router.post(
+  '/register',
+  authLimiter,
+  validate(
+    z.object({
+      name: z.string().trim().min(1, 'Name is required').max(80),
+      email,
+      password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+    }),
+  ),
+  async (req, res) => {
+    res.status(201).json(await registerUser(req.body));
+  },
+);
+
+router.post(
+  '/login',
+  authLimiter,
+  validate(z.object({ email, password: z.string().min(1, 'Password is required').max(128) })),
+  async (req, res) => {
+    res.json(await loginUser(req.body));
+  },
+);
+
+router.post(
+  '/google',
+  authLimiter,
+  validate(z.object({ credential: z.string().min(10) })),
+  async (req, res) => {
+    res.json(await loginWithGoogle(req.body.credential));
+  },
+);
+
+router.post(
+  '/refresh',
+  authLimiter,
+  validate(z.object({ refreshToken: z.string().min(10) })),
+  async (req, res) => {
+    res.json(await rotateRefreshToken(req.body.refreshToken));
+  },
+);
+
+router.post('/logout', validate(z.object({ refreshToken: z.string().optional() })), async (req, res) => {
+  if (req.body.refreshToken) await revokeRefreshToken(req.body.refreshToken);
+  res.json({ ok: true });
+});
+
+router.get('/me', requireAuth, async (req, res) => {
+  const user = await prisma.user.findUnique({ where: { id: me(req).id }, ...publicUser });
+  if (!user) throw unauthorized('User no longer exists');
+  res.json(user);
+});
+
+export default router;

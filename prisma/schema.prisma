@@ -1,0 +1,70 @@
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id              String         @id @default(auto()) @map("_id") @db.ObjectId
+  name            String?
+  email           String?        @unique
+  emailVerified   DateTime?
+  password        String?
+  image           String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  conversationIds String[]       @db.ObjectId
+  conversations   Conversation[] @relation(fields: [conversationIds], references: [id])
+  seenMessagesIds String[]       @db.ObjectId
+  seenMessage     Message[]      @relation("Seen", fields: [seenMessagesIds], references: [id])
+  messages        Message[]
+  refreshTokens   RefreshToken[]
+}
+
+// Opaque refresh tokens are stored hashed (sha256). Rotated on every use;
+// all tokens of a "family" are revoked if an old one is replayed.
+model RefreshToken {
+  id        String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String    @db.ObjectId
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  familyId  String
+  expiresAt DateTime
+  revokedAt DateTime?
+  // "rotated" (replaced by a newer token) or "family" (logout / reuse detected: never tolerated)
+  revokedReason String?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([familyId])
+}
+
+model Conversation {
+  id            String    @id @default(auto()) @map("_id") @db.ObjectId
+  createdAt     DateTime  @default(now())
+  lastMessageAt DateTime  @default(now())
+  name          String?
+  Creater       String?
+  isGroup       Boolean?
+  messages      Message[]
+  userIds       String[]  @db.ObjectId
+  users         User[]    @relation(fields: [userIds], references: [id])
+}
+
+model Message {
+  id             String        @id @default(auto()) @map("_id") @db.ObjectId
+  createdAt      DateTime      @default(now())
+  body           String?
+  image          String?
+  seenIds        String[]      @db.ObjectId
+  seen           User[]        @relation("Seen", fields: [seenIds], references: [id])
+  conversationId String        @db.ObjectId
+  Conversation   Conversation? @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId       String        @db.ObjectId
+  sender         User          @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+}
