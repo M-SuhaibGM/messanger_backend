@@ -14,13 +14,18 @@ if (uploadsEnabled) {
   });
 }
 
-export function uploadImageBuffer(buffer: Buffer, folder = 'messenger') {
-  return new Promise<{ url: string; width: number; height: number }>((resolve, reject) => {
+export type UploadedMedia = { url: string; width: number; height: number; type: 'image' | 'video' };
+
+/** Streams a buffer to Cloudinary. Videos get `resource_type: 'video'` (their URL contains `/video/upload/`). */
+export function uploadMediaBuffer(buffer: Buffer, type: 'image' | 'video', folder = 'messenger') {
+  return new Promise<UploadedMedia>((resolve, reject) => {
     cloudinary.uploader
-      .upload_stream({ folder, resource_type: 'image' }, (err, result) => {
+      .upload_stream({ folder, resource_type: type, timeout: 120_000 }, (err, result) => {
         if (err || !result) return reject(err ?? new Error('Upload failed'));
-        resolve({ url: result.secure_url, width: result.width, height: result.height });
+        resolve({ url: result.secure_url, width: result.width, height: result.height, type });
       })
       .end(buffer);
   });
 }
+
+export const uploadImageBuffer = (buffer: Buffer, folder = 'messenger') => uploadMediaBuffer(buffer, 'image', folder);

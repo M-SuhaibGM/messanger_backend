@@ -34,7 +34,7 @@ Browser (Vercel)  ──HTTPS──▶  /api/*      REST: auth, users, conversat
 | `GET /conversations/:id`               | details + members                                    |
 | `GET /conversations/:id/messages`      | `?limit=50&before=<ISO date>` → `{ messages, hasMore }` |
 | `DELETE /conversations/:id`            | delete (members only)                                |
-| `POST /upload`                         | multipart field `file` (≤ 5 MB image) → `{ url }` via Cloudinary |
+| `POST /upload`                         | multipart field `file` (image ≤ 5 MB or MP4/WebM/MOV video ≤ 20 MB) → `{ url, width, height, type }` via Cloudinary; videos have `/video/upload/` in the URL |
 | `GET /health`                          | health check (no auth)                               |
 
 ## Socket.IO events
