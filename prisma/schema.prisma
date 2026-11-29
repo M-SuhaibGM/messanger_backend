@@ -31,6 +31,7 @@ model User {
   messages        Message[]
   refreshTokens   RefreshToken[]
   invitesSent     Invite[]       @relation("InvitesSent")
+  pushSubscriptions PushSubscription[]
 }
 
 // "Invite list": A invites an email address, the owner of that address accepts. An ACCEPTED invite is a
@@ -86,6 +87,18 @@ model Conversation {
   messages      Message[]
   userIds       String[]  @db.ObjectId
   users         User[]    @relation(fields: [userIds], references: [id])
+  // The newest reaction in this chat, kept so the chat list can show "Ali reacted ❤️ to …" (cleared when it is removed).
+  lastReaction  ReactionActivity?
+}
+
+// Snapshot of the reaction shown in the chat list: who reacted, with what, and a copy of the message's text / photo.
+type ReactionActivity {
+  messageId String   @db.ObjectId
+  userId    String   @db.ObjectId
+  emoji     String
+  at        DateTime
+  body      String?
+  image     String?
 }
 
 // One emoji reaction of one user on a message (a user has at most one reaction per message, like WhatsApp).
@@ -115,4 +128,20 @@ model Message {
   sender         User          @relation(fields: [senderId], references: [id], onDelete: Cascade)
 
   @@index([conversationId, createdAt])
+}
+
+// One browser/device that agreed to receive notifications while the site is closed (Web Push).
+// `endpoint` identifies the browser at its push service and is unique; the same browser re-subscribing updates the row.
+// `preview`: show the message text in the notification (off = just "New message"), chosen on that device.
+model PushSubscription {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String   @db.ObjectId
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  preview   Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
 }

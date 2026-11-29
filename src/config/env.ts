@@ -22,6 +22,10 @@ const schema = z.object({
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),
+  // Web Push (see lib/push.ts). Both keys are needed; without them push notifications are switched off.
+  VAPID_PUBLIC_KEY: z.string().optional(),
+  VAPID_PRIVATE_KEY: z.string().optional(),
+  VAPID_SUBJECT: z.string().default('mailto:admin@example.com'),
   // Keep a Render free-tier service awake by pinging its own /health (see lib/keepAlive.ts)
   KEEP_ALIVE_ENABLED: z
     .enum(['true', 'false'])

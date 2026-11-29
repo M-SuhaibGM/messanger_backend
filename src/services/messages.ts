@@ -1,6 +1,7 @@
 import { prisma, messageInclude } from '../lib/prisma';
 import { badRequest, forbidden, notFound } from '../lib/errors';
 import { emitToConversation } from '../socket/io';
+import { sendPushToUsers } from '../lib/push';
 
 export async function createMessage(
   senderId: string,
@@ -38,7 +39,31 @@ export async function createMessage(
     })
     .catch((e) => console.error('lastMessageAt update failed', e));
 
+  notifyOthers(message).catch((e) => console.error('push notify failed', e));
+
   return message;
+}
+
+/** Web Push to the other members, so their phone / desktop shows it even when the site is closed. */
+async function notifyOthers(message: { conversationId: string; senderId: string; body: string | null; image: string | null; sender: { name: string | null } }) {
+  const conversation = await prisma.conversation.findUnique({
+    where: { id: message.conversationId },
+    select: { name: true, isGroup: true, userIds: true },
+  });
+  if (!conversation) return;
+
+  const recipients = conversation.userIds.filter((id) => id !== message.senderId);
+  const sender = message.sender.name || 'Someone';
+  const text = message.body?.trim() || '📷 Photo';
+  const clip = (s: string) => (s.length > 140 ? `${s.slice(0, 137)}…` : s);
+
+  await sendPushToUsers(recipients, {
+    title: conversation.isGroup ? conversation.name || 'Group' : sender,
+    body: clip(conversation.isGroup ? `${sender}: ${text}` : text),
+    hiddenBody: 'New message',
+    url: `/${conversation.isGroup ? 'groups' : 'conversations'}/${message.conversationId}`,
+    tag: `conv-${message.conversationId}`,
+  });
 }
 
 /** Mark the newest message of a conversation as seen by `userId`. No-op (and no broadcast) if already seen. */
@@ -105,7 +130,52 @@ export async function reactToMessage(userId: string, messageId: string, emoji: s
 
   const updated = await withInclude(messageId);
   emitToConversation(message.conversationId, 'message:update', updated);
+  await syncLastReaction(userId, message, next);
   return updated;
+}
+
+/**
+ * Keep `Conversation.lastReaction` in step with the reaction that just changed, and tell the members so their chat
+ * list can show it. A new reaction becomes the latest activity (and moves the chat up); removing the one that is
+ * currently shown clears it. Never lets a failure here break the reaction itself.
+ */
+async function syncLastReaction(
+  userId: string,
+  message: { id: string; conversationId: string; body: string | null; image: string | null },
+  emoji: string | null,
+) {
+  try {
+    if (emoji) {
+      const at = new Date();
+      const lastReaction = {
+        messageId: message.id,
+        userId,
+        emoji,
+        at,
+        body: message.body ? message.body.slice(0, 120) : null,
+        image: message.image,
+      };
+      await prisma.conversation.update({
+        where: { id: message.conversationId },
+        data: { lastReaction, lastMessageAt: at },
+        select: { id: true },
+      });
+      emitToConversation(message.conversationId, 'conversation:reaction', { conversationId: message.conversationId, lastReaction, lastMessageAt: at });
+      return;
+    }
+
+    const conversation = await prisma.conversation.findUnique({
+      where: { id: message.conversationId },
+      select: { lastReaction: true },
+    });
+    const shown = conversation?.lastReaction;
+    if (shown && shown.messageId === message.id && shown.userId === userId) {
+      await prisma.conversation.update({ where: { id: message.conversationId }, data: { lastReaction: { unset: true } }, select: { id: true } });
+      emitToConversation(message.conversationId, 'conversation:reaction', { conversationId: message.conversationId, lastReaction: null });
+    }
+  } catch (e) {
+    console.error('lastReaction sync failed', e);
+  }
 }
 
 /** Change the text of one of my own messages. */
@@ -128,6 +198,18 @@ export async function editMessage(userId: string, messageId: string, body: strin
   return updated;
 }
 
+/** A deleted message must not keep showing a reaction preview in the chat list. */
+async function clearLastReactionOf(conversationId: string, messageId: string) {
+  try {
+    const conversation = await prisma.conversation.findUnique({ where: { id: conversationId }, select: { lastReaction: true } });
+    if (conversation?.lastReaction?.messageId !== messageId) return;
+    await prisma.conversation.update({ where: { id: conversationId }, data: { lastReaction: { unset: true } }, select: { id: true } });
+    emitToConversation(conversationId, 'conversation:reaction', { conversationId, lastReaction: null });
+  } catch (e) {
+    console.error('lastReaction clear failed', e);
+  }
+}
+
 /** "Delete for everyone": the row stays (so replies to it still make sense) but text, image and reactions are gone. */
 export async function deleteMessage(userId: string, messageId: string) {
   const message = await getMessageForMember(userId, messageId);
@@ -140,5 +222,6 @@ export async function deleteMessage(userId: string, messageId: string) {
     include: messageInclude,
   });
   emitToConversation(message.conversationId, 'message:update', updated);
+  await clearLastReactionOf(message.conversationId, messageId);
   return updated;
 }
