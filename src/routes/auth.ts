@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { validate } from '../middleware/validate';
 import { authLimiter } from '../middleware/rateLimit';
 import { requireAuth, me } from '../middleware/auth';
-import { loginUser, loginWithGoogle, registerUser } from '../services/auth';
+import { loginUser, loginWithGoogle, registerUser, requestPasswordReset, resetPassword } from '../services/auth';
 import { revokeRefreshToken, rotateRefreshToken } from '../lib/tokens';
 import { prisma, publicUser } from '../lib/prisma';
 import { unauthorized } from '../lib/errors';
@@ -42,6 +42,31 @@ router.post(
   validate(z.object({ credential: z.string().min(10) })),
   async (req, res) => {
     res.json(await loginWithGoogle(req.body.credential));
+  },
+);
+
+router.post(
+  '/forgot-password',
+  authLimiter,
+  validate(z.object({ email })),
+  async (req, res) => {
+    await requestPasswordReset(req.body.email);
+    res.json({ message: 'If an account exists for that email, a reset link has been sent.' });
+  },
+);
+
+router.post(
+  '/reset-password',
+  authLimiter,
+  validate(
+    z.object({
+      token: z.string().min(10),
+      password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+    }),
+  ),
+  async (req, res) => {
+    await resetPassword(req.body.token, req.body.password);
+    res.json({ message: 'Password updated. You can now sign in.' });
   },
 );
 

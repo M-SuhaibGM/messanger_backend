@@ -4,6 +4,7 @@ import { createApp } from './app';
 import { initSocket } from './socket';
 import { prisma } from './lib/prisma';
 import { startTokenCleanup } from './lib/tokens';
+import { startKeepAlive } from './lib/keepAlive';
 
 async function main() {
   const app = createApp();
@@ -16,6 +17,7 @@ async function main() {
   server.listen(env.PORT, () => {
     console.log(`API + Socket.IO listening on :${env.PORT} (${env.NODE_ENV})`);
     console.log(`Allowed origins: ${env.clientOrigins.join(', ')}`);
+    startKeepAlive();
   });
 
   const shutdown = (signal: string) => {

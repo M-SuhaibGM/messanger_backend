@@ -74,7 +74,8 @@ Prisma + MongoDB needs a replica set: Atlas works out of the box. For local Mong
 
 `PORT` is injected by Render. The container runs `prisma db push` (idempotent, only adds missing indexes) and then starts the API.
 
-> Render's free plan sleeps after 15 min of inactivity, so the first request / socket connection can take ~30-60 s. Use a paid instance (or a keep-alive ping on `/health`) for production.
+> **Free plan & sleeping.** Render sleeps free services after ~15 min without traffic (the next request / socket connection then takes ~30-60 s). The API pings its own public `/health` every 10 min (`src/lib/keepAlive.ts`, uses Render's automatic `RENDER_EXTERNAL_URL`) so it stays awake. Tune with `KEEP_ALIVE_INTERVAL_MINUTES`, or set `KEEP_ALIVE_ENABLED=false` on a paid plan.
+> This only *prevents* sleeping; it can't wake a service that is already asleep. For that, add a free external monitor (UptimeRobot / cron-job.org) hitting `https://<service>.onrender.com/health` every 5-10 min. A free instance has ~750 h/month, enough for one always-on service.
 
 ## Frontend (Vercel) environment
 
