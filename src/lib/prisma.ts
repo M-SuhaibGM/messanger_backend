@@ -12,4 +12,8 @@ export const ownUser = { omit: { password: true } } as const;
 export const messageInclude = {
   sender: publicUser,
   seen: publicUser,
+  // Just enough of the quoted message to render the reply preview.
+  replyTo: {
+    select: { id: true, body: true, image: true, deletedAt: true, senderId: true, sender: { select: { id: true, name: true } } },
+  },
 } as const;

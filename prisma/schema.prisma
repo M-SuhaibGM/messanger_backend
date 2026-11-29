@@ -88,11 +88,25 @@ model Conversation {
   users         User[]    @relation(fields: [userIds], references: [id])
 }
 
+// One emoji reaction of one user on a message (a user has at most one reaction per message, like WhatsApp).
+type Reaction {
+  userId String @db.ObjectId
+  emoji  String
+}
+
 model Message {
   id             String        @id @default(auto()) @map("_id") @db.ObjectId
   createdAt      DateTime      @default(now())
   body           String?
   image          String?
+  // Set when the sender edited the text / deleted the message for everyone (body and image are cleared then).
+  editedAt       DateTime?
+  deletedAt      DateTime?
+  reactions      Reaction[]
+  // "Reply": the message this one quotes (same conversation). NoAction: Mongo has no foreign-key actions.
+  replyToId      String?       @db.ObjectId
+  replyTo        Message?      @relation("Replies", fields: [replyToId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  replies        Message[]     @relation("Replies")
   seenIds        String[]      @db.ObjectId
   seen           User[]        @relation("Seen", fields: [seenIds], references: [id])
   conversationId String        @db.ObjectId

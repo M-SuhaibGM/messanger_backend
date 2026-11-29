@@ -5,7 +5,7 @@ import { env } from '../config/env';
 import { prisma } from '../lib/prisma';
 import { verifyAccessToken } from '../lib/tokens';
 import { HttpError } from '../lib/errors';
-import { createMessage, markConversationSeen } from '../services/messages';
+import { createMessage, deleteMessage, editMessage, markConversationSeen, reactToMessage } from '../services/messages';
 import { convRoom, setIO, userRoom } from './io';
 
 const sendSchema = z
@@ -13,8 +13,14 @@ const sendSchema = z
     conversationId: z.string().regex(/^[a-f\d]{24}$/i),
     body: z.string().trim().max(5000).optional(),
     image: z.string().url().max(2000).startsWith('https://').optional(),
+    replyToId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
   })
   .refine((v) => v.body || v.image, 'Message is empty');
+
+const messageId = z.string().regex(/^[a-f\d]{24}$/i);
+const reactSchema = z.object({ messageId, emoji: z.string().trim().min(1).max(16).nullable() });
+const editSchema = z.object({ messageId, body: z.string().trim().min(1, 'Message is empty').max(5000) });
+const deleteSchema = z.object({ messageId });
 
 const seenSchema = z.object({ conversationId: z.string().regex(/^[a-f\d]{24}$/i) });
 
@@ -87,6 +93,7 @@ export function initSocket(httpServer: HttpServer) {
   io.on('connection', (socket: Socket) => {
     const userId: string = socket.data.userId;
     const allowSend = makeLimiter();
+    const allowChange = makeLimiter(40);
 
     // ---- presence ----
     const count = (online.get(userId) ?? 0) + 1;
@@ -105,6 +112,40 @@ export function initSocket(httpServer: HttpServer) {
           return createMessage(userId, input);
         },
         (raw) => sendSchema.parse(raw),
+      ),
+    );
+
+    // Reactions / edits / deletes: membership is checked against the database (the message knows its conversation).
+    socket.on(
+      'message:react',
+      handle(
+        async ({ messageId, emoji }: z.infer<typeof reactSchema>) => {
+          if (!allowChange()) throw new HttpError(429, 'You are doing that too fast');
+          return reactToMessage(userId, messageId, emoji);
+        },
+        (raw) => reactSchema.parse(raw),
+      ),
+    );
+
+    socket.on(
+      'message:edit',
+      handle(
+        async ({ messageId, body }: z.infer<typeof editSchema>) => {
+          if (!allowChange()) throw new HttpError(429, 'You are doing that too fast');
+          return editMessage(userId, messageId, body);
+        },
+        (raw) => editSchema.parse(raw),
+      ),
+    );
+
+    socket.on(
+      'message:delete',
+      handle(
+        async ({ messageId }: z.infer<typeof deleteSchema>) => {
+          if (!allowChange()) throw new HttpError(429, 'You are doing that too fast');
+          return deleteMessage(userId, messageId);
+        },
+        (raw) => deleteSchema.parse(raw),
       ),
     );
 
