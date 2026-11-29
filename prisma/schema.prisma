@@ -19,6 +19,8 @@ model User {
   // `phone` is private to the owner.
   username        String?
   role            String?
+  // Short "about" sentence (max 140 chars, single line). Visible to contacts, like role.
+  bio             String?
   phone           String?
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
@@ -34,9 +36,12 @@ model User {
 // "Invite list": A invites an email address, the owner of that address accepts. An ACCEPTED invite is a
 // connection between the two users and is the only thing that lets them see each other in People and chat.
 // The invitee is matched by email (they may not have an account yet when the invite is sent).
+// DECLINED: the invitee said no. The row is kept (so the sender sees "Declined" and can't spam them: re-inviting is
+// rate limited) and the invitee may still change their mind and accept.
 enum InviteStatus {
   PENDING
   ACCEPTED
+  DECLINED
 }
 
 model Invite {
@@ -47,6 +52,7 @@ model Invite {
   status     InviteStatus @default(PENDING)
   createdAt  DateTime     @default(now())
   acceptedAt DateTime?
+  declinedAt DateTime?
 
   @@unique([fromId, toEmail])
   @@index([toEmail])

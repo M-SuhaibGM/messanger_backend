@@ -31,3 +31,11 @@ export const inviteLimiter = rateLimit({
   limit: 30,
   message: { message: 'You are sending too many invites, try again later' },
 });
+
+/** Username search runs on every keystroke (debounced): generous, but it must not become a user-enumeration tool. */
+export const searchLimiter = rateLimit({
+  ...base,
+  windowMs: 60_000,
+  limit: 60,
+  message: { message: 'Too many searches, slow down' },
+});

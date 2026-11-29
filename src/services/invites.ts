@@ -38,3 +38,39 @@ export async function getConnections(self: Self): Promise<Map<string, Date>> {
   }
   return connections;
 }
+
+/** A declined invite can only be sent again after this long (stops people pestering someone who said no). */
+export const RESEND_COOLDOWN_MS = 24 * 60 * 60_000;
+
+export type Relation = 'none' | 'connected' | 'invited' | 'invited_you' | 'declined_you' | 'declined_by_them';
+
+/**
+ * How `self` stands with each of the given users, for the username search:
+ *  connected · invited (I sent, pending) · invited_you (they sent, pending)
+ *  declined_you (I declined theirs) · declined_by_them (they declined mine) · none
+ */
+export async function getRelations(self: Self, others: { id: string; email: string | null }[]): Promise<Map<string, Relation>> {
+  const result = new Map<string, Relation>(others.map((u) => [u.id, 'none']));
+  const withEmail = others.filter((u) => u.email);
+  if (!withEmail.length) return result;
+
+  const rows = await prisma.invite.findMany({
+    where: {
+      OR: [
+        { fromId: self.id, toEmail: { in: withEmail.map((u) => u.email!.toLowerCase()) } },
+        { fromId: { in: withEmail.map((u) => u.id) }, toEmail: self.email },
+      ],
+    },
+  });
+  const idByEmail = new Map(withEmail.map((u) => [u.email!.toLowerCase(), u.id]));
+
+  for (const row of rows) {
+    const mine = row.fromId === self.id;
+    const otherId = mine ? idByEmail.get(row.toEmail) : row.fromId;
+    if (!otherId) continue;
+    if (row.status === 'ACCEPTED') result.set(otherId, 'connected');
+    else if (row.status === 'PENDING') result.set(otherId, mine ? 'invited' : 'invited_you');
+    else if (result.get(otherId) === 'none') result.set(otherId, mine ? 'declined_by_them' : 'declined_you');
+  }
+  return result;
+}

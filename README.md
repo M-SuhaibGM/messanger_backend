@@ -23,11 +23,12 @@ Browser (Vercel)  ──HTTPS──▶  /api/*      REST: auth, users, conversat
 
 | Method & path                          | Purpose                                              |
 | -------------------------------------- | ---------------------------------------------------- |
+| `GET /users/search?q=` | find people by unique username (prefix, ≥ 2 chars): `{ id, name, username, image, role, relation }[]`, no email |
 | `GET /users` · `PATCH /users/me`       | my invite list (accepted invites only, each with `connectedAt`) · update my name / image URL |
 | `GET /invites`                         | `{ received, sent }` invites (invitee matched by email) |
-| `POST /invites`                        | `{ email }` invite someone (emails them; rate limited) |
+| `POST /invites`                        | `{ email }` or `{ username }` invite someone (emails them; rate limited). Re-inviting a declined person is allowed after 24 h |
 | `POST /invites/:id/accept`             | recipient accepts → both appear in each other's People |
-| `DELETE /invites/:id`                  | decline (recipient) / cancel (sender) a **pending** invite |
+| `DELETE /invites/:id`                  | decline (recipient: status becomes `DECLINED`, can still be accepted later) / cancel (sender: deleted) a **pending** invite |
 | `GET /conversations`                   | my conversations (latest message only)               |
 | `POST /conversations`                  | `{ userId }` 1:1, or `{ isGroup:true, name, members }`; everyone must be in your invite list (403 otherwise) |
 | `GET /conversations/:id`               | details + members                                    |
@@ -47,7 +48,7 @@ Handshake: `io(API_URL, { auth: { token: accessToken } })`. Rejected with `UNAUT
 | server → client  | `message:new`        | full message (to everyone in the conversation, sender included) |
 | server → client  | `message:update`     | message with updated `seen` list          |
 | server → client  | `conversation:new` / `conversation:remove` | conversation / `{ id }` |
-| server → client  | `invite:new` / `invite:accepted` / `invite:removed` | `{ id }` (client reloads its invite list) |
+| server → client  | `invite:new` / `invite:accepted` / `invite:declined` / `invite:removed` | `{ id }` (client reloads its invite list) |
 | server → client  | `presence:list` / `presence:online` / `presence:offline` | `string[]` / `userId` |
 
 ## Run locally

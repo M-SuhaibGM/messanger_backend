@@ -4,7 +4,8 @@ import { requireAuth, me } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { prisma, publicUser, ownUser } from '../lib/prisma';
 import { conflict } from '../lib/errors';
-import { getConnections, getSelf } from '../services/invites';
+import { searchLimiter } from '../middleware/rateLimit';
+import { getConnections, getRelations, getSelf } from '../services/invites';
 import { deleteAccount } from '../services/account';
 
 const router = Router();
@@ -24,6 +25,17 @@ const clearable = (schema: z.ZodString) =>
     .nullable()
     .optional();
 
+export const BIO_MAX = 140;
+
+/** One short line: control characters and line breaks become spaces, runs of spaces collapse, ends are trimmed. */
+const bio = z
+  .string()
+  .transform((v) => v.replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim())
+  .refine((v) => [...v].length <= BIO_MAX, `Bio can be at most ${BIO_MAX} characters`)
+  .transform((v) => v || null)
+  .nullable()
+  .optional();
+
 const isUsernameTaken = async (value: string, exceptUserId: string) =>
   !!(await prisma.user.findFirst({ where: { username: value, NOT: { id: exceptUserId } }, select: { id: true } }));
 
@@ -39,6 +51,23 @@ router.get('/', async (req, res) => {
       .map((user) => ({ ...user, connectedAt: connections.get(user.id) }))
       .sort((a, b) => (a.name ?? a.email ?? '').localeCompare(b.name ?? b.email ?? '')),
   );
+});
+
+// Find people by their unique username (prefix match) to invite them. Only the public card is returned: no email.
+router.get('/search', searchLimiter, async (req, res) => {
+  const q = String(req.query.q ?? '').trim().toLowerCase().replace(/^@/, '');
+  if (q.length < 2 || q.length > 30 || !/^[a-z0-9_.]+$/.test(q)) return res.json([]);
+
+  const self = await getSelf(me(req).id);
+  const found = await prisma.user.findMany({
+    where: { username: { startsWith: q }, NOT: { id: self.id } },
+    select: { id: true, name: true, username: true, image: true, role: true, email: true },
+    orderBy: { username: 'asc' },
+    take: 8,
+  });
+  const relations = await getRelations(self, found);
+
+  res.json(found.map(({ email, ...user }) => ({ ...user, relation: relations.get(user.id) ?? 'none' })));
 });
 
 // Live "is this username free?" check for the profile form.
@@ -57,6 +86,7 @@ router.patch(
       image: z.string().url().max(2000).startsWith('https://').optional(),
       username: username.optional(),
       role: clearable(z.string().trim().min(1).max(50)),
+      bio,
       phone: clearable(
         z.string().trim().regex(/^\+?[0-9][0-9\s\-().]{5,19}$/, 'Enter a valid phone number, e.g. +92 300 1234567'),
       ),
