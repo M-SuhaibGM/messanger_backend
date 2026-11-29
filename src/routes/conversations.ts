@@ -5,6 +5,7 @@ import { validate } from '../middleware/validate';
 import { prisma, publicUser, messageInclude } from '../lib/prisma';
 import { badRequest, forbidden, notFound } from '../lib/errors';
 import { listMessages } from '../services/messages';
+import { getConnections, getSelf } from '../services/invites';
 import { closeConversationRoom, emitToUsers, joinUsersToConversation } from '../socket/io';
 
 const router = Router();
@@ -53,6 +54,11 @@ router.post('/', validate(createSchema), async (req, res) => {
     const memberIds = [...new Set([...(body.members ?? []), self.id])];
     if (memberIds.length < 3) throw badRequest('A group needs at least 2 other members');
 
+    const connections = await getConnections(await getSelf(self.id));
+    if (memberIds.some((id) => id !== self.id && !connections.has(id))) {
+      throw forbidden('You can only add people from your invite list');
+    }
+
     const found = await prisma.user.count({ where: { id: { in: memberIds } } });
     if (found !== memberIds.length) throw badRequest('One or more members do not exist');
 
@@ -73,6 +79,11 @@ router.post('/', validate(createSchema), async (req, res) => {
 
   if (!body.userId) throw badRequest('userId is required');
   if (body.userId === self.id) throw badRequest('You cannot start a conversation with yourself');
+
+  const connections = await getConnections(await getSelf(self.id));
+  if (!connections.has(body.userId)) {
+    throw forbidden('You can only chat with people in your invite list. Send them an invite first.');
+  }
 
   // isGroup is unset (not false) on 1:1 chats, so filter in JS instead of in the query.
   const candidates = await prisma.conversation.findMany({

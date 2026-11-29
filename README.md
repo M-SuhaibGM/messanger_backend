@@ -23,9 +23,13 @@ Browser (Vercel)  ──HTTPS──▶  /api/*      REST: auth, users, conversat
 
 | Method & path                          | Purpose                                              |
 | -------------------------------------- | ---------------------------------------------------- |
-| `GET /users` · `PATCH /users/me`       | other users · update my name / image URL             |
+| `GET /users` · `PATCH /users/me`       | my invite list (accepted invites only, each with `connectedAt`) · update my name / image URL |
+| `GET /invites`                         | `{ received, sent }` invites (invitee matched by email) |
+| `POST /invites`                        | `{ email }` invite someone (emails them; rate limited) |
+| `POST /invites/:id/accept`             | recipient accepts → both appear in each other's People |
+| `DELETE /invites/:id`                  | decline (recipient) / cancel (sender) a **pending** invite |
 | `GET /conversations`                   | my conversations (latest message only)               |
-| `POST /conversations`                  | `{ userId }` 1:1, or `{ isGroup:true, name, members }` |
+| `POST /conversations`                  | `{ userId }` 1:1, or `{ isGroup:true, name, members }`; everyone must be in your invite list (403 otherwise) |
 | `GET /conversations/:id`               | details + members                                    |
 | `GET /conversations/:id/messages`      | `?limit=50&before=<ISO date>` → `{ messages, hasMore }` |
 | `DELETE /conversations/:id`            | delete (members only)                                |
@@ -43,6 +47,7 @@ Handshake: `io(API_URL, { auth: { token: accessToken } })`. Rejected with `UNAUT
 | server → client  | `message:new`        | full message (to everyone in the conversation, sender included) |
 | server → client  | `message:update`     | message with updated `seen` list          |
 | server → client  | `conversation:new` / `conversation:remove` | conversation / `{ id }` |
+| server → client  | `invite:new` / `invite:accepted` / `invite:removed` | `{ id }` (client reloads its invite list) |
 | server → client  | `presence:list` / `presence:online` / `presence:offline` | `string[]` / `userId` |
 
 ## Run locally
@@ -51,7 +56,7 @@ Handshake: `io(API_URL, { auth: { token: accessToken } })`. Rejected with `UNAUT
 cd backend
 cp .env.example .env        # fill DATABASE_URL, ACCESS_TOKEN_SECRET (+ Google / Cloudinary)
 npm install
-npm run db:push             # creates indexes (unique refresh-token hash, …)
+npm run db:push             # creates indexes (unique refresh-token hash, unique invite per sender+email, …)
 npm run dev                 # http://localhost:4000
 ```
 

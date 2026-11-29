@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { env } from '../config/env';
-import { prisma, publicUser } from './prisma';
+import { prisma, ownUser } from './prisma';
 import { unauthorized } from './errors';
 
 /**
@@ -88,7 +88,7 @@ export async function rotateRefreshToken(raw: string) {
     });
   }
 
-  const user = await prisma.user.findUnique({ where: { id: record.userId }, ...publicUser });
+  const user = await prisma.user.findUnique({ where: { id: record.userId }, ...ownUser });
   if (!user) throw unauthorized('User no longer exists', 'REFRESH_INVALID');
 
   const tokens = await issueTokens(user, record.familyId);

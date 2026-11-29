@@ -31,3 +31,22 @@ export async function sendPasswordResetEmail(to: string, name: string | null, li
       <p style="color:#666;font-size:13px">If you didn't ask for this, you can safely ignore this email.</p></div>`,
   });
 }
+
+export async function sendInviteEmail(to: string, inviterName: string | null, link: string) {
+  const who = inviterName ?? 'Someone';
+  if (!transporter) {
+    console.log(`[mail] SMTP not configured. Invite for ${to} from ${who}: ${link}`);
+    return;
+  }
+  await transporter.sendMail({
+    from: env.MAIL_FROM ?? env.SMTP_USER,
+    to,
+    subject: `${who} invited you to Messenger`,
+    text: `${who} invited you to chat on Messenger.\n\nSign in (or create an account with this email) and accept the invite:\n${link}`,
+    html: `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto">
+      <h2>You're invited to Messenger</h2>
+      <p><b>${escapeHtml(who)}</b> invited you to chat. Sign in, or create an account with this email address, then accept the invite.</p>
+      <p><a href="${link}" style="display:inline-block;background:#0866ff;color:#fff;padding:12px 24px;border-radius:24px;text-decoration:none;font-weight:bold">Open Messenger</a></p>
+      <p style="color:#666;font-size:13px">If you don't know this person, you can ignore this email.</p></div>`,
+  });
+}

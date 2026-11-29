@@ -2,8 +2,11 @@ import { PrismaClient } from '@prisma/client';
 
 export const prisma = new PrismaClient();
 
-/** Never select the password hash for anything that leaves the server. */
-export const publicUser = { omit: { password: true } } as const;
+/** What other people may see: never the password hash, never the private phone number. */
+export const publicUser = { omit: { password: true, phone: true } } as const;
+
+/** The signed-in user's own record (adds the private phone number). Only for responses to that same user. */
+export const ownUser = { omit: { password: true } } as const;
 
 /** Include block used everywhere a message is returned or broadcast. */
 export const messageInclude = {

@@ -3,7 +3,7 @@ import { OAuth2Client } from 'google-auth-library';
 import jwt from 'jsonwebtoken';
 import { env, frontendUrl } from '../config/env';
 import { sendPasswordResetEmail } from '../lib/mailer';
-import { prisma, publicUser } from '../lib/prisma';
+import { prisma, ownUser } from '../lib/prisma';
 import { HttpError, badRequest, conflict, notFound, unauthorized } from '../lib/errors';
 
 import { issueTokens } from '../lib/tokens';
@@ -23,7 +23,7 @@ async function findUserByEmail(email: string) {
 }
 
 async function sessionFor(userId: string) {
-  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, ...publicUser });
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, ...ownUser });
   return { user, ...(await issueTokens(user)) };
 }
 

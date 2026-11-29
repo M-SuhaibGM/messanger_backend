@@ -14,6 +14,12 @@ model User {
   emailVerified   DateTime?
   password        String?
   image           String?
+  // Profile details. `username` is unique (case-insensitive, stored lower-case) and enforced in the API: a Mongo
+  // unique index would treat every account without a username as a duplicate "null". `role` is visible to contacts,
+  // `phone` is private to the owner.
+  username        String?
+  role            String?
+  phone           String?
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
   conversationIds String[]       @db.ObjectId
@@ -22,6 +28,28 @@ model User {
   seenMessage     Message[]      @relation("Seen", fields: [seenMessagesIds], references: [id])
   messages        Message[]
   refreshTokens   RefreshToken[]
+  invitesSent     Invite[]       @relation("InvitesSent")
+}
+
+// "Invite list": A invites an email address, the owner of that address accepts. An ACCEPTED invite is a
+// connection between the two users and is the only thing that lets them see each other in People and chat.
+// The invitee is matched by email (they may not have an account yet when the invite is sent).
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+}
+
+model Invite {
+  id         String       @id @default(auto()) @map("_id") @db.ObjectId
+  fromId     String       @db.ObjectId
+  from       User         @relation("InvitesSent", fields: [fromId], references: [id], onDelete: Cascade)
+  toEmail    String // lower-cased
+  status     InviteStatus @default(PENDING)
+  createdAt  DateTime     @default(now())
+  acceptedAt DateTime?
+
+  @@unique([fromId, toEmail])
+  @@index([toEmail])
 }
 
 // Opaque refresh tokens are stored hashed (sha256). Rotated on every use;

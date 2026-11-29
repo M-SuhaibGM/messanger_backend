@@ -5,7 +5,7 @@ import { authLimiter } from '../middleware/rateLimit';
 import { requireAuth, me } from '../middleware/auth';
 import { loginUser, loginWithGoogle, registerUser, requestPasswordReset, resetPassword } from '../services/auth';
 import { revokeRefreshToken, rotateRefreshToken } from '../lib/tokens';
-import { prisma, publicUser } from '../lib/prisma';
+import { prisma, ownUser } from '../lib/prisma';
 import { unauthorized } from '../lib/errors';
 
 const router = Router();
@@ -85,7 +85,7 @@ router.post('/logout', validate(z.object({ refreshToken: z.string().optional() }
 });
 
 router.get('/me', requireAuth, async (req, res) => {
-  const user = await prisma.user.findUnique({ where: { id: me(req).id }, ...publicUser });
+  const user = await prisma.user.findUnique({ where: { id: me(req).id }, ...ownUser });
   if (!user) throw unauthorized('User no longer exists');
   res.json(user);
 });
