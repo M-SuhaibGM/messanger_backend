@@ -5,7 +5,12 @@ import { env, frontendUrl } from '../config/env';
 import { sendPasswordResetEmail } from '../lib/mailer';
 import { prisma, publicUser } from '../lib/prisma';
 import { HttpError, badRequest, conflict, notFound, unauthorized } from '../lib/errors';
+
 import { issueTokens } from '../lib/tokens';
+
+// Accounts created through Google have no password. Machine-readable so the UI can react to it.
+export const GOOGLE_ACCOUNT_CODE = 'GOOGLE_ACCOUNT';
+const googleOnly = (user: { password: string | null }) => !user.password;
 
 const googleClient = new OAuth2Client();
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10); // equalises timing for unknown emails
@@ -23,7 +28,13 @@ async function sessionFor(userId: string) {
 }
 
 export async function registerUser(input: { name: string; email: string; password: string }) {
-  if (await findUserByEmail(input.email)) throw conflict('Email already exists');
+  const existing = await findUserByEmail(input.email);
+  if (existing) {
+    if (googleOnly(existing)) {
+      throw new HttpError(409, 'This email is already registered with Google. Please use "Sign in with Google" instead.', GOOGLE_ACCOUNT_CODE);
+    }
+    throw conflict('Email already exists');
+  }
   const user = await prisma.user.create({
     data: { name: input.name, email: input.email, password: await bcrypt.hash(input.password, 10) },
   });
@@ -33,8 +44,12 @@ export async function registerUser(input: { name: string; email: string; passwor
 export async function loginUser(input: { email: string; password: string }) {
   const user = await findUserByEmail(input.email);
   if (!user) throw notFound('No account found with this email. Please register first.');
-  const ok = await bcrypt.compare(input.password, user.password ?? DUMMY_HASH);
-  if (!user.password || !ok) throw unauthorized('Invalid email or password');
+  if (googleOnly(user)) {
+    await bcrypt.compare(input.password, DUMMY_HASH); // keep timing similar to a real check
+    throw new HttpError(400, 'You signed up with Google using this email. Please use "Sign in with Google" to log in.', GOOGLE_ACCOUNT_CODE);
+  }
+  const ok = await bcrypt.compare(input.password, user.password!);
+  if (!ok) throw unauthorized('Invalid email or password');
   return sessionFor(user.id);
 }
 
@@ -55,15 +70,23 @@ export async function loginWithGoogle(idToken: string) {
   const existing = await findUserByEmail(email);
 
   if (existing) {
-    // Verified Google email matches an existing account: sign in, and fill in blanks.
-    if (!existing.image || !existing.name || !existing.emailVerified) {
-      await prisma.user.update({
-        where: { id: existing.id },
-        data: {
-          image: existing.image ?? payload.picture ?? null,
-          name: existing.name ?? payload.name ?? null,
-          emailVerified: existing.emailVerified ?? new Date(),
-        },
+    // The email is verified by Google. If the existing account has a password but its email was never verified,
+    // whoever registered it may not own the address (pre-registration takeover), so that password is discarded
+    // and every session of the account is revoked. The real owner now signs in with Google.
+    const unverifiedPassword = !!existing.password && !existing.emailVerified;
+    await prisma.user.update({
+      where: { id: existing.id },
+      data: {
+        image: existing.image ?? payload.picture ?? null,
+        name: existing.name ?? payload.name ?? null,
+        emailVerified: existing.emailVerified ?? new Date(),
+        ...(unverifiedPassword ? { password: null } : {}),
+      },
+    });
+    if (unverifiedPassword) {
+      await prisma.refreshToken.updateMany({
+        where: { userId: existing.id },
+        data: { revokedAt: new Date(), revokedReason: 'family' },
       });
     }
     return sessionFor(existing.id);
@@ -84,6 +107,9 @@ const resetSecret = (passwordHash: string | null) => `${env.ACCESS_TOKEN_SECRET}
 export async function requestPasswordReset(email: string) {
   const user = await findUserByEmail(email);
   if (!user?.email) throw notFound('Account does not exist');
+  if (googleOnly(user)) {
+    throw new HttpError(400, 'You signed in with Google using this email, so it has no password to reset. Please use "Sign in with Google".', GOOGLE_ACCOUNT_CODE);
+  }
   const token = jwt.sign({}, resetSecret(user.password), {
     subject: user.id,
     expiresIn: `${env.RESET_TOKEN_TTL_MINUTES}m`,
@@ -95,7 +121,7 @@ export async function resetPassword(token: string, password: string) {
   const userId = jwt.decode(token)?.sub;
   const user = typeof userId === 'string' ? await prisma.user.findUnique({ where: { id: userId } }).catch(() => null) : null;
   const invalid = badRequest('This reset link is invalid or has expired. Please request a new one.');
-  if (!user) throw invalid;
+  if (!user || googleOnly(user)) throw invalid;
   try {
     jwt.verify(token, resetSecret(user.password));
   } catch {
