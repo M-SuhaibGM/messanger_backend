@@ -51,7 +51,7 @@ router.post(
   validate(z.object({ email })),
   async (req, res) => {
     await requestPasswordReset(req.body.email);
-    res.json({ message: 'If an account exists for that email, a reset link has been sent.' });
+    res.json({ message: 'A reset link has been sent to your email.' });
   },
 );
 

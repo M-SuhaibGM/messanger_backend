@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import { env, frontendUrl } from '../config/env';
 import { sendPasswordResetEmail } from '../lib/mailer';
 import { prisma, publicUser } from '../lib/prisma';
-import { HttpError, badRequest, conflict, unauthorized } from '../lib/errors';
+import { HttpError, badRequest, conflict, notFound, unauthorized } from '../lib/errors';
 import { issueTokens } from '../lib/tokens';
 
 const googleClient = new OAuth2Client();
@@ -32,9 +32,9 @@ export async function registerUser(input: { name: string; email: string; passwor
 
 export async function loginUser(input: { email: string; password: string }) {
   const user = await findUserByEmail(input.email);
-  // Always run bcrypt so response time doesn't reveal whether the email exists.
-  const ok = await bcrypt.compare(input.password, user?.password ?? DUMMY_HASH);
-  if (!user || !user.password || !ok) throw unauthorized('Invalid email or password');
+  if (!user) throw notFound('No account found with this email. Please register first.');
+  const ok = await bcrypt.compare(input.password, user.password ?? DUMMY_HASH);
+  if (!user.password || !ok) throw unauthorized('Invalid email or password');
   return sessionFor(user.id);
 }
 
@@ -83,7 +83,7 @@ const resetSecret = (passwordHash: string | null) => `${env.ACCESS_TOKEN_SECRET}
 /** Always resolves the same way, so the response never reveals whether an email is registered. */
 export async function requestPasswordReset(email: string) {
   const user = await findUserByEmail(email);
-  if (!user?.email) return;
+  if (!user?.email) throw notFound('Account does not exist');
   const token = jwt.sign({}, resetSecret(user.password), {
     subject: user.id,
     expiresIn: `${env.RESET_TOKEN_TTL_MINUTES}m`,
