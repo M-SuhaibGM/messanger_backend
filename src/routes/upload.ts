@@ -3,7 +3,7 @@ import { extname } from 'node:path';
 import multer from 'multer';
 import { requireAuth } from '../middleware/auth';
 import { uploadLimiter } from '../middleware/rateLimit';
-import { uploadMediaBuffer, uploadsEnabled } from '../lib/cloudinary';
+import { signUpload, uploadMediaBuffer, uploadsEnabled } from '../lib/cloudinary';
 import { HttpError, badRequest } from '../lib/errors';
 
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
@@ -28,6 +28,14 @@ const upload = multer({
 });
 
 const router = Router();
+
+// ?kind=image|video  ->  { cloudName, apiKey, timestamp, signature, folder, allowed_formats } for a direct upload to Cloudinary
+router.get('/sign', requireAuth, uploadLimiter, (req, res) => {
+  if (!uploadsEnabled) throw new HttpError(503, 'Uploads are not configured');
+  const kind = req.query.kind;
+  if (kind !== 'image' && kind !== 'video') throw badRequest('kind must be "image" or "video"');
+  res.json(signUpload(kind));
+});
 
 // multipart/form-data, field name: "file"  ->  { url, width, height, type: 'image' | 'video' | 'file' }
 router.post('/', requireAuth, uploadLimiter, upload.single('file'), async (req, res) => {

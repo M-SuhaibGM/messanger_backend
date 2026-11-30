@@ -9,11 +9,17 @@ import { createMessage, deleteMessage, editMessage, markConversationSeen, reactT
 import { convRoom, setIO, userRoom } from './io';
 import { logLatency } from '../lib/latency';
 
+// Only media uploaded to our own Cloudinary account and `messenger/` folder can be attached to a message.
+const isOwnMediaUrl = (url: string) => {
+  const prefix = `https://res.cloudinary.com/${env.CLOUDINARY_CLOUD_NAME}/`;
+  return !!env.CLOUDINARY_CLOUD_NAME && url.startsWith(prefix) && /^(image|video|raw)\/upload\/(v\d+\/)?messenger\//.test(url.slice(prefix.length));
+};
+
 const sendSchema = z
   .object({
     conversationId: z.string().regex(/^[a-f\d]{24}$/i),
     body: z.string().trim().max(5000, 'MESSAGE_TOO_LONG').optional(),
-    image: z.string().url().max(2000).startsWith('https://').optional(),
+    image: z.string().url().max(2000).refine(isOwnMediaUrl, 'Invalid media URL').optional(),
     // Only for documents: the original file name and size.
     fileName: z.string().trim().min(1).max(255).optional(),
     fileSize: z.number().int().min(0).max(100 * 1024 * 1024).optional(),

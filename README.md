@@ -35,6 +35,7 @@ Browser (Vercel)  ──HTTPS──▶  /api/*      REST: auth, users, conversat
 | `GET /conversations/:id/messages`      | `?limit=50&before=<ISO date>` → `{ messages, hasMore }` |
 | `DELETE /conversations/:id/messages`   | clear the chat for you only (members only); others keep their messages |
 | `DELETE /conversations/:id`            | delete (members only)                                |
+| `GET /upload/sign?kind=image\|video`   | signed params for a direct browser → Cloudinary upload: `{ cloudName, apiKey, timestamp, signature, folder, allowed_formats }`. POST them as form fields with `file` to `https://api.cloudinary.com/v1_1/<cloudName>/<kind>/upload`. `message:send` only accepts media URLs from our Cloudinary account and `messenger/` folder |
 | `POST /upload`                         | multipart field `file` (image ≤ 10 MB, MP4/WebM/MOV video ≤ 100 MB, or PDF/Word/Excel/PowerPoint/TXT/CSV/ZIP/RAR ≤ 10 MB: the Cloudinary free plan limits) → `{ url, width, height, type: 'image' \| 'video' \| 'file' }`; videos have `/video/upload/` in the URL, documents `/raw/upload/` |
 | `GET /health`                          | health check (no auth)                               |
 

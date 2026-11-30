@@ -15,6 +15,22 @@ if (uploadsEnabled) {
   });
 }
 
+const ALLOWED_FORMATS = {
+  image: 'jpg,jpeg,png,webp,gif,heic,heif',
+  video: 'mp4,webm,mov',
+};
+
+/** Signed parameters for a direct browser -> Cloudinary upload. The API secret never leaves the server. */
+export function signUpload(kind: 'image' | 'video') {
+  const params = { allowed_formats: ALLOWED_FORMATS[kind], folder: 'messenger', timestamp: Math.round(Date.now() / 1000) };
+  return {
+    ...params,
+    cloudName: env.CLOUDINARY_CLOUD_NAME!,
+    apiKey: env.CLOUDINARY_API_KEY!,
+    signature: cloudinary.utils.api_sign_request(params, env.CLOUDINARY_API_SECRET!),
+  };
+}
+
 export type UploadedMedia = { url: string; width: number; height: number; type: 'image' | 'video' | 'file' };
 
 /**
