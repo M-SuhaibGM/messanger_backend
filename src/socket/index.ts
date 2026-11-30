@@ -12,7 +12,7 @@ import { logLatency } from '../lib/latency';
 const sendSchema = z
   .object({
     conversationId: z.string().regex(/^[a-f\d]{24}$/i),
-    body: z.string().trim().max(5000).optional(),
+    body: z.string().trim().max(5000, 'MESSAGE_TOO_LONG').optional(),
     image: z.string().url().max(2000).startsWith('https://').optional(),
     replyToId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
   })
@@ -20,7 +20,7 @@ const sendSchema = z
 
 const messageId = z.string().regex(/^[a-f\d]{24}$/i);
 const reactSchema = z.object({ messageId, emoji: z.string().trim().min(1).max(16).nullable() });
-const editSchema = z.object({ messageId, body: z.string().trim().min(1, 'Message is empty').max(5000) });
+const editSchema = z.object({ messageId, body: z.string().trim().min(1, 'Message is empty').max(5000, 'MESSAGE_TOO_LONG') });
 const deleteSchema = z.object({ messageId });
 
 const seenSchema = z.object({ conversationId: z.string().regex(/^[a-f\d]{24}$/i) });

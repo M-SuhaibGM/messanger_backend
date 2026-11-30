@@ -2,10 +2,10 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { requireAuth, me } from '../middleware/auth';
 import { validate } from '../middleware/validate';
-import { prisma, publicUser, messageInclude } from '../lib/prisma';
+import { prisma, publicUser } from '../lib/prisma';
 import { badRequest, forbidden, notFound } from '../lib/errors';
 import { listMessages } from '../services/messages';
-import { getConnections, getSelf } from '../services/invites';
+import { getConnections } from '../services/invites';
 import { closeConversationRoom, emitToUsers, joinUsersToConversation } from '../socket/io';
 
 const router = Router();
@@ -13,10 +13,10 @@ router.use(requireAuth);
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
 
-/** Conversation + members + only its latest message (all the sidebar needs). */
+/** Conversation + members + only its latest message (all the sidebar needs). The sender is filled from `users`. */
 const listInclude = {
   users: publicUser,
-  messages: { orderBy: { createdAt: 'desc' as const }, take: 1, include: messageInclude },
+  messages: { orderBy: { createdAt: 'desc' as const }, take: 1 },
 };
 
 async function getMemberConversation(req: Request, conversationId: string) {
@@ -35,7 +35,12 @@ router.get('/', async (req, res) => {
     orderBy: { lastMessageAt: 'desc' },
     include: listInclude,
   });
-  res.json(conversations);
+  res.json(
+    conversations.map((c) => ({
+      ...c,
+      messages: c.messages.map((m) => ({ ...m, sender: c.users.find((u) => u.id === m.senderId) })),
+    })),
+  );
 });
 
 const createSchema = z.object({
@@ -54,7 +59,7 @@ router.post('/', validate(createSchema), async (req, res) => {
     const memberIds = [...new Set([...(body.members ?? []), self.id])];
     if (memberIds.length < 3) throw badRequest('A group needs at least 2 other members');
 
-    const connections = await getConnections(await getSelf(self.id));
+    const connections = await getConnections(self);
     if (memberIds.some((id) => id !== self.id && !connections.has(id))) {
       throw forbidden('You can only add people from your invite list');
     }
@@ -80,7 +85,7 @@ router.post('/', validate(createSchema), async (req, res) => {
   if (!body.userId) throw badRequest('userId is required');
   if (body.userId === self.id) throw badRequest('You cannot start a conversation with yourself');
 
-  const connections = await getConnections(await getSelf(self.id));
+  const connections = await getConnections(self);
   if (!connections.has(body.userId)) {
     throw forbidden('You can only chat with people in your invite list. Send them an invite first.');
   }

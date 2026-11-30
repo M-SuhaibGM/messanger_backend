@@ -1,9 +1,10 @@
 import bcrypt from 'bcryptjs';
 import { OAuth2Client } from 'google-auth-library';
 import jwt from 'jsonwebtoken';
+import type { User } from '@prisma/client';
 import { env, frontendUrl } from '../config/env';
 import { sendPasswordResetEmail } from '../lib/mailer';
-import { prisma, ownUser } from '../lib/prisma';
+import { prisma } from '../lib/prisma';
 import { HttpError, badRequest, conflict, notFound, unauthorized } from '../lib/errors';
 
 import { issueTokens, revokeOtherSessions } from '../lib/tokens';
@@ -22,8 +23,8 @@ async function findUserByEmail(email: string) {
   return prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } } });
 }
 
-async function sessionFor(userId: string) {
-  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, ...ownUser });
+/** Takes the already-loaded user and drops what must never leave the server (same fields `ownUser` omits). */
+async function sessionFor({ password: _password, conversationIds: _conversationIds, ...user }: User) {
   return { user, ...(await issueTokens(user)) };
 }
 
@@ -38,7 +39,7 @@ export async function registerUser(input: { name: string; email: string; passwor
   const user = await prisma.user.create({
     data: { name: input.name, email: input.email, password: await bcrypt.hash(input.password, 10) },
   });
-  return sessionFor(user.id);
+  return sessionFor(user);
 }
 
 export async function loginUser(input: { email: string; password: string }) {
@@ -50,7 +51,7 @@ export async function loginUser(input: { email: string; password: string }) {
   }
   const ok = await bcrypt.compare(input.password, user.password!);
   if (!ok) throw unauthorized('Invalid email or password');
-  return sessionFor(user.id);
+  return sessionFor(user);
 }
 
 /** Verify a Google ID token (from Google Identity Services) and sign the user in, creating them if needed. */
@@ -74,7 +75,7 @@ export async function loginWithGoogle(idToken: string) {
     // whoever registered it may not own the address (pre-registration takeover), so that password is discarded
     // and every session of the account is revoked. The real owner now signs in with Google.
     const unverifiedPassword = !!existing.password && !existing.emailVerified;
-    await prisma.user.update({
+    const updated = await prisma.user.update({
       where: { id: existing.id },
       data: {
         image: existing.image ?? payload.picture ?? null,
@@ -89,13 +90,13 @@ export async function loginWithGoogle(idToken: string) {
         data: { revokedAt: new Date(), revokedReason: 'family' },
       });
     }
-    return sessionFor(existing.id);
+    return sessionFor(updated);
   }
 
   const created = await prisma.user.create({
     data: { email, name: payload.name ?? email.split('@')[0], image: payload.picture, emailVerified: new Date() },
   });
-  return sessionFor(created.id);
+  return sessionFor(created);
 }
 
 // ---------- password reset ----------

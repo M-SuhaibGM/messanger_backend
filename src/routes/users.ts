@@ -44,7 +44,7 @@ const isUsernameTaken = async (value: string, exceptUserId: string) =>
 // My invite list: only people whose invite was accepted (used for the People list and group creation).
 // `connectedAt` is when that invite was accepted.
 router.get('/', async (req, res) => {
-  const connections = await getConnections(await getSelf(me(req).id));
+  const connections = await getConnections(me(req));
   const users = connections.size
     ? await prisma.user.findMany({ where: { id: { in: [...connections.keys()] } }, ...publicUser })
     : [];

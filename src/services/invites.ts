@@ -19,9 +19,10 @@ export const findUserByEmail = (email: string) =>
   prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } }, ...publicUser });
 
 /** userId -> when the invite was accepted, for everyone in my invite list. */
-export async function getConnections(self: Self): Promise<Map<string, Date>> {
+export async function getConnections(self: Pick<Self, 'id' | 'email'>): Promise<Map<string, Date>> {
+  const email = self.email.toLowerCase();
   const rows = await prisma.invite.findMany({
-    where: { status: 'ACCEPTED', OR: [{ fromId: self.id }, { toEmail: self.email }] },
+    where: { status: 'ACCEPTED', OR: [{ fromId: self.id }, { toEmail: email }] },
   });
 
   // For invites I sent, the other person is identified by the invited email address.
