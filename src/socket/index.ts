@@ -2,7 +2,7 @@ import type { Server as HttpServer } from 'http';
 import { Server, type Socket } from 'socket.io';
 import { z } from 'zod';
 import { env } from '../config/env';
-import { prisma } from '../lib/prisma';
+import { prisma, publicUser } from '../lib/prisma';
 import { verifyAccessToken } from '../lib/tokens';
 import { HttpError } from '../lib/errors';
 import { createMessage, deleteMessage, editMessage, markConversationSeen, reactToMessage } from '../services/messages';
@@ -79,10 +79,13 @@ export function initSocket(httpServer: HttpServer) {
       const user = verifyAccessToken(token);
       socket.data.userId = user.id;
 
-      const conversations = await prisma.conversation.findMany({
-        where: { userIds: { has: user.id } },
-        select: { id: true },
-      });
+      // Both reads run at once. The profile is cached on the socket and used as `sender` of every message sent from it.
+      const [conversations, profile] = await Promise.all([
+        prisma.conversation.findMany({ where: { userIds: { has: user.id } }, select: { id: true } }),
+        prisma.user.findUnique({ where: { id: user.id }, ...publicUser }),
+      ]);
+      if (!profile) return next(new Error('UNAUTHORIZED'));
+      socket.data.user = profile;
       await socket.join([userRoom(user.id), ...conversations.map((c) => convRoom(c.id))]);
       next();
     } catch (err) {
@@ -112,7 +115,7 @@ export function initSocket(httpServer: HttpServer) {
           // Membership is tracked by room membership (set at connect / on conversation creation).
           if (!socket.rooms.has(convRoom(input.conversationId))) throw new HttpError(403, 'Not a member of this conversation');
           const timing: Record<string, number> | undefined = env.DEBUG_LATENCY ? {} : undefined;
-          const message = await createMessage(userId, input, timing);
+          const message = await createMessage(socket.data.user, input, timing);
           if (timing) logLatency({ validate, ...timing, total: performance.now() - t0 });
           return message;
         },

@@ -8,6 +8,7 @@ import { searchLimiter } from '../middleware/rateLimit';
 import { getConnections, getRelations, getSelf } from '../services/invites';
 import { deleteAccount } from '../services/account';
 import { hasPassword } from '../services/auth';
+import { getIO } from '../socket/io';
 
 const router = Router();
 router.use(requireAuth);
@@ -103,6 +104,11 @@ router.patch(
     if (req.body.username && (await isUsernameTaken(req.body.username, id))) throw conflict('This username is already taken');
 
     const user = await prisma.user.update({ where: { id }, data: req.body, ...ownUser });
+
+    // Sockets cache the public profile used as `sender` of new messages: refresh it.
+    const { phone: _phone, ...publicProfile } = user;
+    for (const s of getIO().sockets.sockets.values()) if (s.data.userId === id) s.data.user = publicProfile;
+
     res.json(user);
   },
 );

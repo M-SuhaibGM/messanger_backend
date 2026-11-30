@@ -6,17 +6,16 @@ export const prisma = new PrismaClient({ log: env.DEBUG_LATENCY ? [{ emit: 'even
 if (env.DEBUG_LATENCY) prisma.$on('query', (e) => console.log(`[prisma] ${e.duration}ms ${e.query}`));
 
 /** What other people may see: never the password hash, never the private phone number. */
-export const publicUser = { omit: { password: true, phone: true, conversationIds: true, seenMessagesIds: true } } as const;
+export const publicUser = { omit: { password: true, phone: true, conversationIds: true } } as const;
 
 /** The signed-in user's own record (adds the private phone number). Only for responses to that same user. */
-export const ownUser = { omit: { password: true, conversationIds: true, seenMessagesIds: true } } as const;
+export const ownUser = { omit: { password: true, conversationIds: true } } as const;
 
 /** Include block used everywhere a message is returned or broadcast. */
 export const messageInclude = {
   sender: publicUser,
-  seen: publicUser,
-  // Just enough of the quoted message to render the reply preview.
+  // Just enough of the quoted message to render the reply preview (the client looks the sender's name up by senderId).
   replyTo: {
-    select: { id: true, body: true, image: true, deletedAt: true, senderId: true, sender: { select: { id: true, name: true } } },
+    select: { id: true, body: true, image: true, deletedAt: true, senderId: true },
   },
 } as const;

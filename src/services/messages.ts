@@ -1,34 +1,44 @@
-import { prisma, messageInclude } from '../lib/prisma';
+import type { Prisma } from '@prisma/client';
+import { prisma, messageInclude, publicUser } from '../lib/prisma';
 import { badRequest, forbidden, notFound } from '../lib/errors';
 import { emitToConversation } from '../socket/io';
 import { sendPushToUsers } from '../lib/push';
 
+type PublicUser = Prisma.UserGetPayload<typeof publicUser>;
+
+/**
+ * One insert. The payload is built in memory: `sender` is the caller's cached public profile and `replyTo` comes from
+ * the single read that also checks the quoted message belongs to this conversation.
+ */
 export async function createMessage(
-  senderId: string,
+  sender: PublicUser,
   input: { conversationId: string; body?: string; image?: string; replyToId?: string },
   timing?: Record<string, number>,
 ) {
+  let replyTo = null;
   if (input.replyToId) {
-    // You can only quote a message of the same conversation.
-    const quoted = await prisma.message.findFirst({
-      where: { id: input.replyToId, conversationId: input.conversationId },
-      select: { id: true },
+    const quoted = await prisma.message.findUnique({
+      where: { id: input.replyToId },
+      select: { id: true, body: true, image: true, deletedAt: true, senderId: true, conversationId: true },
     });
-    if (!quoted) throw badRequest('The message you are replying to no longer exists');
+    // You can only quote a message of the same conversation.
+    if (!quoted || quoted.conversationId !== input.conversationId) throw badRequest('The message you are replying to no longer exists');
+    const { conversationId: _same, ...preview } = quoted;
+    replyTo = preview;
   }
 
   const t0 = performance.now();
-  const message = await prisma.message.create({
+  const row = await prisma.message.create({
     data: {
       body: input.body || null,
       image: input.image || null,
-      Conversation: { connect: { id: input.conversationId } },
-      sender: { connect: { id: senderId } },
-      seen: { connect: { id: senderId } },
-      ...(input.replyToId && { replyTo: { connect: { id: input.replyToId } } }),
+      conversationId: input.conversationId,
+      senderId: sender.id,
+      seenIds: [sender.id],
+      replyToId: input.replyToId ?? null,
     },
-    include: messageInclude,
   });
+  const message = { ...row, sender, replyTo };
 
   // Broadcast first, then do the bookkeeping: receivers shouldn't wait for it.
   const t1 = performance.now();
@@ -73,22 +83,25 @@ async function notifyOthers(message: { conversationId: string; senderId: string;
   });
 }
 
-/** Mark the newest message of a conversation as seen by `userId`. No-op (and no broadcast) if already seen. */
-export async function markConversationSeen(userId: string, conversationId: string) {
-  const last = await prisma.message.findFirst({
-    where: { conversationId },
-    orderBy: { createdAt: 'desc' },
-    include: messageInclude,
-  });
-  if (!last || last.seenIds.includes(userId)) return last;
+type Oid = { $oid: string };
 
-  const updated = await prisma.message.update({
-    where: { id: last.id },
-    data: { seen: { connect: { id: userId } } },
-    include: messageInclude,
-  });
-  emitToConversation(conversationId, 'message:update', updated);
-  return updated;
+/**
+ * Add `userId` to the `seenIds` of the newest message: a single round trip, and `$addToSet` makes concurrent calls
+ * (two tabs) safe. Returns the pre-update document, so nothing is broadcast when the user had already seen it.
+ */
+export async function markConversationSeen(userId: string, conversationId: string) {
+  const res = (await prisma.$runCommandRaw({
+    findAndModify: 'Message',
+    query: { conversationId: { $oid: conversationId } },
+    sort: { createdAt: -1 },
+    update: { $addToSet: { seenIds: { $oid: userId } } },
+    new: false,
+    fields: { seenIds: 1 },
+  })) as { value: { _id: Oid; seenIds?: Oid[] } | null };
+
+  const last = res.value;
+  if (!last || last.seenIds?.some((id) => id.$oid === userId)) return;
+  emitToConversation(conversationId, 'message:seen', { conversationId, messageId: last._id.$oid, userId });
 }
 
 /** Latest `limit` messages (or the `limit` before `before`), returned oldest-first. */

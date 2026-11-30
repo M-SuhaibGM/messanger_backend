@@ -43,10 +43,11 @@ Handshake: `io(API_URL, { auth: { token: accessToken } })`. Rejected with `UNAUT
 
 | Direction        | Event                | Payload                                   |
 | ---------------- | -------------------- | ----------------------------------------- |
-| client → server  | `message:send`       | `{ conversationId, body?, image? }` → ack `{ ok, message \| error }` |
+| client → server  | `message:send`       | `{ conversationId, body?, image?, replyToId? }` → ack `{ ok, message \| error }` |
 | client → server  | `conversation:seen`  | `{ conversationId }`                      |
-| server → client  | `message:new`        | full message (to everyone in the conversation, sender included) |
-| server → client  | `message:update`     | message with updated `seen` list          |
+| server → client  | `message:new`        | message with `sender` and a `replyTo` preview, `seenIds` only (to everyone in the conversation, sender included) |
+| server → client  | `message:update`     | edited / reacted / deleted message (same shape) |
+| server → client  | `message:seen`       | `{ conversationId, messageId, userId }`: `userId` has seen that message (the newest one) |
 | server → client  | `conversation:new` / `conversation:remove` | conversation / `{ id }` |
 | server → client  | `invite:new` / `invite:accepted` / `invite:declined` / `invite:removed` | `{ id }` (client reloads its invite list) |
 | server → client  | `presence:list` / `presence:online` / `presence:offline` | `string[]` / `userId` |

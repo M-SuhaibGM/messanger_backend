@@ -26,8 +26,6 @@ model User {
   updatedAt       DateTime       @updatedAt
   conversationIds String[]       @db.ObjectId
   conversations   Conversation[] @relation(fields: [conversationIds], references: [id])
-  seenMessagesIds String[]       @db.ObjectId
-  seenMessage     Message[]      @relation("Seen", fields: [seenMessagesIds], references: [id])
   messages        Message[]
   refreshTokens   RefreshToken[]
   invitesSent     Invite[]       @relation("InvitesSent")
@@ -120,8 +118,8 @@ model Message {
   replyToId      String?       @db.ObjectId
   replyTo        Message?      @relation("Replies", fields: [replyToId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   replies        Message[]     @relation("Replies")
+  // Plain list of the user ids that have seen this message (no relation: one write per "seen", no User update).
   seenIds        String[]      @db.ObjectId
-  seen           User[]        @relation("Seen", fields: [seenIds], references: [id])
   conversationId String        @db.ObjectId
   Conversation   Conversation? @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   senderId       String        @db.ObjectId
