@@ -14,6 +14,9 @@ const sendSchema = z
     conversationId: z.string().regex(/^[a-f\d]{24}$/i),
     body: z.string().trim().max(5000, 'MESSAGE_TOO_LONG').optional(),
     image: z.string().url().max(2000).startsWith('https://').optional(),
+    // Only for documents: the original file name and size.
+    fileName: z.string().trim().min(1).max(255).optional(),
+    fileSize: z.number().int().min(0).max(100 * 1024 * 1024).optional(),
     replyToId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
   })
   .refine((v) => v.body || v.image, 'Message is empty');

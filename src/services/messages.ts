@@ -16,7 +16,7 @@ const newObjectId = () => Math.floor(Date.now() / 1000).toString(16).padStart(8,
  */
 export async function createMessage(
   sender: PublicUser,
-  input: { conversationId: string; body?: string; image?: string; replyToId?: string },
+  input: { conversationId: string; body?: string; image?: string; fileName?: string; fileSize?: number; replyToId?: string },
   timing?: Record<string, number>,
 ) {
   let replyTo = null;
@@ -36,6 +36,10 @@ export async function createMessage(
   const createdAt = new Date();
   const body = input.body || null;
   const image = input.image || null;
+  // The name and size only make sense for a document.
+  const isFile = !!image && image.includes('/raw/upload/');
+  const fileName = isFile ? input.fileName ?? null : null;
+  const fileSize = isFile ? input.fileSize ?? null : null;
   const res = (await prisma.$runCommandRaw({
     insert: 'Message',
     documents: [
@@ -44,6 +48,8 @@ export async function createMessage(
         createdAt: { $date: createdAt.toISOString() },
         body,
         image,
+        fileName,
+        fileSize,
         reactions: [],
         replyToId: input.replyToId ? { $oid: input.replyToId } : null,
         seenIds: [{ $oid: sender.id }],
@@ -60,6 +66,8 @@ export async function createMessage(
     createdAt,
     body,
     image,
+    fileName,
+    fileSize,
     editedAt: null,
     deletedAt: null,
     reactions: [],
@@ -98,12 +106,12 @@ export async function createMessage(
 
 /** Web Push to the other members, so their phone / desktop shows it even when the site is closed. */
 async function notifyOthers(
-  message: { conversationId: string; senderId: string; body: string | null; image: string | null; sender: { name: string | null } },
+  message: { conversationId: string; senderId: string; body: string | null; image: string | null; fileName: string | null; sender: { name: string | null } },
   conversation: { name?: string | null; isGroup?: boolean | null; userIds?: Oid[] },
 ) {
   const recipients = (conversation.userIds ?? []).map((o) => o.$oid).filter((id) => id !== message.senderId);
   const sender = message.sender.name || 'Someone';
-  const text = message.body?.trim() || '📷 Photo';
+  const text = message.body?.trim() || (message.image?.includes('/raw/upload/') ? `📄 ${message.fileName || 'Document'}` : message.image?.includes('/video/upload/') ? '🎥 Video' : '📷 Photo');
   const clip = (s: string) => (s.length > 140 ? `${s.slice(0, 137)}…` : s);
 
   await sendPushToUsers(recipients, {
@@ -154,6 +162,8 @@ type RawMessage = {
   createdAt: RawDate;
   body?: string | null;
   image?: string | null;
+  fileName?: string | null;
+  fileSize?: number | null;
   editedAt?: RawDate | null;
   deletedAt?: RawDate | null;
   reactions?: { userId: Oid; emoji: string }[];
@@ -221,6 +231,8 @@ async function publish(raw: RawMessage, me: PublicUser) {
     createdAt: toDate(raw.createdAt),
     body: raw.body ?? null,
     image: raw.image ?? null,
+    fileName: raw.fileName ?? null,
+    fileSize: raw.fileSize ?? null,
     editedAt: toDate(raw.editedAt),
     deletedAt: toDate(raw.deletedAt),
     reactions: (raw.reactions ?? []).map((r) => ({ userId: r.userId.$oid, emoji: r.emoji })),
@@ -293,7 +305,7 @@ export async function deleteMessage(me: PublicUser, conversationIds: string[], m
   const raw = await change(me, conversationIds, messageId, {
     own: 'You can only delete your own messages',
     deletedOk: true,
-    update: { $set: { body: null, image: null, deletedAt: { $date: new Date().toISOString() }, reactions: [] } },
+    update: { $set: { body: null, image: null, fileName: null, fileSize: null, deletedAt: { $date: new Date().toISOString() }, reactions: [] } },
   });
   if (!raw) return withInclude(messageId);
   const message = await publish(raw, me);

@@ -35,7 +35,7 @@ Browser (Vercel)  ──HTTPS──▶  /api/*      REST: auth, users, conversat
 | `GET /conversations/:id/messages`      | `?limit=50&before=<ISO date>` → `{ messages, hasMore }` |
 | `DELETE /conversations/:id/messages`   | clear the chat for you only (members only); others keep their messages |
 | `DELETE /conversations/:id`            | delete (members only)                                |
-| `POST /upload`                         | multipart field `file` (image ≤ 5 MB or MP4/WebM/MOV video ≤ 20 MB) → `{ url, width, height, type }` via Cloudinary; videos have `/video/upload/` in the URL |
+| `POST /upload`                         | multipart field `file` (image ≤ 10 MB, MP4/WebM/MOV video ≤ 100 MB, or PDF/Word/Excel/PowerPoint/TXT/CSV/ZIP/RAR ≤ 10 MB: the Cloudinary free plan limits) → `{ url, width, height, type: 'image' \| 'video' \| 'file' }`; videos have `/video/upload/` in the URL, documents `/raw/upload/` |
 | `GET /health`                          | health check (no auth)                               |
 
 ## Socket.IO events
@@ -44,7 +44,7 @@ Handshake: `io(API_URL, { auth: { token: accessToken } })`. Rejected with `UNAUT
 
 | Direction        | Event                | Payload                                   |
 | ---------------- | -------------------- | ----------------------------------------- |
-| client → server  | `message:send`       | `{ conversationId, body?, image?, replyToId? }` → ack `{ ok, message \| error }` |
+| client → server  | `message:send`       | `{ conversationId, body?, image?, fileName?, fileSize?, replyToId? }` → ack `{ ok, message \| error }` |
 | client → server  | `conversation:seen`  | `{ conversationId }`                      |
 | server → client  | `message:new`        | message with `sender` and a `replyTo` preview, `seenIds` only (to everyone in the conversation, sender included) |
 | server → client  | `message:update`     | edited / reacted / deleted message (same shape) |

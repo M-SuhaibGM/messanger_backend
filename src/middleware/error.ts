@@ -19,7 +19,7 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     });
   }
   if (err instanceof multer.MulterError) {
-    const message = err.code === 'LIMIT_FILE_SIZE' ? 'File is too large (images max 5 MB, videos max 20 MB)' : err.message;
+    const message = err.code === 'LIMIT_FILE_SIZE' ? 'File is too large (images and documents max 10 MB, videos max 100 MB)' : err.message;
     return res.status(400).json({ message });
   }
   console.error(err);

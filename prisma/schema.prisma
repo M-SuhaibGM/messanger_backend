@@ -120,6 +120,9 @@ model Message {
   createdAt      DateTime      @default(now())
   body           String?
   image          String?
+  // Documents (PDF, ZIP, ...) are stored in `image` too (their URL contains /raw/upload/); these keep the original name and size.
+  fileName       String?
+  fileSize       Int?
   // Set when the sender edited the text / deleted the message for everyone (body and image are cleared then).
   editedAt       DateTime?
   deletedAt      DateTime?
