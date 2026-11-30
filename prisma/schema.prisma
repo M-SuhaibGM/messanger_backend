@@ -89,6 +89,16 @@ model Conversation {
   lastReaction  ReactionActivity?
 }
 
+// "Clear chat" is per user: this person no longer sees messages of the conversation up to `at` (the others keep them).
+model ChatClear {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId         String   @db.ObjectId
+  conversationId String   @db.ObjectId
+  at             DateTime
+
+  @@unique([userId, conversationId])
+}
+
 // Snapshot of the reaction shown in the chat list: who reacted, with what, and a copy of the message's text / photo.
 type ReactionActivity {
   messageId String   @db.ObjectId

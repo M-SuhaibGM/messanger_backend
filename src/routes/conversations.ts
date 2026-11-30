@@ -6,7 +6,7 @@ import { prisma, publicUser } from '../lib/prisma';
 import { badRequest, forbidden, notFound } from '../lib/errors';
 import { listMessages } from '../services/messages';
 import { getConnections } from '../services/invites';
-import { closeConversationRoom, emitToConversation, emitToUsers, joinUsersToConversation } from '../socket/io';
+import { closeConversationRoom, emitToUsers, joinUsersToConversation } from '../socket/io';
 
 const router = Router();
 router.use(requireAuth);
@@ -29,17 +29,32 @@ async function getMemberConversation(req: Request, conversationId: string) {
   return conversation;
 }
 
+/** When this user last cleared the chat (messages up to then are hidden from them only). */
+const clearedAtOf = (userId: string, conversationId: string) =>
+  prisma.chatClear.findUnique({ where: { userId_conversationId: { userId, conversationId } } }).then((c) => c?.at);
+
 router.get('/', async (req, res) => {
-  const conversations = await prisma.conversation.findMany({
-    where: { userIds: { has: me(req).id } },
-    orderBy: { lastMessageAt: 'desc' },
-    include: listInclude,
-  });
+  const userId = me(req).id;
+  const [conversations, clears] = await Promise.all([
+    prisma.conversation.findMany({
+      where: { userIds: { has: userId } },
+      orderBy: { lastMessageAt: 'desc' },
+      include: listInclude,
+    }),
+    prisma.chatClear.findMany({ where: { userId } }),
+  ]);
+  const clearedAt = new Map(clears.map((c) => [c.conversationId, c.at]));
   res.json(
-    conversations.map((c) => ({
-      ...c,
-      messages: c.messages.map((m) => ({ ...m, sender: c.users.find((u) => u.id === m.senderId) })),
-    })),
+    conversations.map((c) => {
+      const cleared = clearedAt.get(c.id);
+      return {
+        ...c,
+        lastReaction: cleared && c.lastReaction && c.lastReaction.at <= cleared ? null : c.lastReaction,
+        messages: c.messages
+          .filter((m) => !cleared || m.createdAt > cleared)
+          .map((m) => ({ ...m, sender: c.users.find((u) => u.id === m.senderId) })),
+      };
+    }),
   );
 });
 
@@ -126,14 +141,20 @@ router.get('/:id/messages', async (req, res) => {
     .parse(req.query);
 
   await getMemberConversation(req, id);
-  res.json(await listMessages(id, { before: query.before, limit: query.limit }));
+  res.json(await listMessages(id, { before: query.before, after: await clearedAtOf(me(req).id, id), limit: query.limit }));
 });
 
+// "Clear chat": hides the history for the caller only (all their devices); the other members keep their messages.
 router.delete('/:id/messages', async (req, res) => {
+  const userId = me(req).id;
   const conversation = await getMemberConversation(req, objectId.parse(req.params.id));
-  await prisma.message.deleteMany({ where: { conversationId: conversation.id } });
-  await prisma.conversation.update({ where: { id: conversation.id }, data: { lastReaction: null } });
-  emitToConversation(conversation.id, 'conversation:clear', { id: conversation.id });
+  const at = new Date();
+  await prisma.chatClear.upsert({
+    where: { userId_conversationId: { userId, conversationId: conversation.id } },
+    create: { userId, conversationId: conversation.id, at },
+    update: { at },
+  });
+  emitToUsers([userId], 'conversation:clear', { id: conversation.id });
   res.json({ ok: true });
 });
 

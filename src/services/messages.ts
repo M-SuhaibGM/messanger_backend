@@ -136,10 +136,10 @@ export async function markConversationSeen(userId: string, conversationId: strin
   emitToConversation(conversationId, 'message:seen', { conversationId, messageId: last._id.$oid, userId });
 }
 
-/** Latest `limit` messages (or the `limit` before `before`), returned oldest-first. */
-export async function listMessages(conversationId: string, opts: { before?: Date; limit: number }) {
+/** Latest `limit` messages (or the `limit` before `before`), returned oldest-first. `after`: the viewer's "clear chat" time. */
+export async function listMessages(conversationId: string, opts: { before?: Date; after?: Date; limit: number }) {
   const rows = await prisma.message.findMany({
-    where: { conversationId, ...(opts.before && { createdAt: { lt: opts.before } }) },
+    where: { conversationId, ...((opts.before || opts.after) && { createdAt: { ...(opts.before && { lt: opts.before }), ...(opts.after && { gt: opts.after }) } }) },
     orderBy: { createdAt: 'desc' },
     take: opts.limit + 1,
     include: messageInclude,
