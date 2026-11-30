@@ -33,6 +33,11 @@ const schema = z.object({
     .transform((v) => v === 'true'),
   KEEP_ALIVE_URL: z.string().url().optional(),
   KEEP_ALIVE_INTERVAL_MINUTES: z.coerce.number().positive().default(10),
+  // Log message:send stage timings + Prisma queries (see lib/latency.ts)
+  DEBUG_LATENCY: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
 });
 
 const parsed = schema.safeParse(process.env);

@@ -6,6 +6,7 @@ import { sendPushToUsers } from '../lib/push';
 export async function createMessage(
   senderId: string,
   input: { conversationId: string; body?: string; image?: string; replyToId?: string },
+  timing?: Record<string, number>,
 ) {
   if (input.replyToId) {
     // You can only quote a message of the same conversation.
@@ -16,6 +17,7 @@ export async function createMessage(
     if (!quoted) throw badRequest('The message you are replying to no longer exists');
   }
 
+  const t0 = performance.now();
   const message = await prisma.message.create({
     data: {
       body: input.body || null,
@@ -29,7 +31,12 @@ export async function createMessage(
   });
 
   // Broadcast first, then do the bookkeeping: receivers shouldn't wait for it.
+  const t1 = performance.now();
   emitToConversation(input.conversationId, 'message:new', message);
+  if (timing) {
+    timing.create = t1 - t0;
+    timing.emit = performance.now() - t1;
+  }
 
   prisma.conversation
     .update({

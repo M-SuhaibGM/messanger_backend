@@ -7,6 +7,7 @@ import { verifyAccessToken } from '../lib/tokens';
 import { HttpError } from '../lib/errors';
 import { createMessage, deleteMessage, editMessage, markConversationSeen, reactToMessage } from '../services/messages';
 import { convRoom, setIO, userRoom } from './io';
+import { logLatency } from '../lib/latency';
 
 const sendSchema = z
   .object({
@@ -106,13 +107,20 @@ export function initSocket(httpServer: HttpServer) {
     socket.on(
       'message:send',
       handle(
-        async (input: z.infer<typeof sendSchema>) => {
+        async ({ t0, validate, ...input }: z.infer<typeof sendSchema> & { t0: number; validate: number }) => {
           if (!allowSend()) throw new HttpError(429, 'You are sending messages too fast');
           // Membership is tracked by room membership (set at connect / on conversation creation).
           if (!socket.rooms.has(convRoom(input.conversationId))) throw new HttpError(403, 'Not a member of this conversation');
-          return createMessage(userId, input);
+          const timing: Record<string, number> | undefined = env.DEBUG_LATENCY ? {} : undefined;
+          const message = await createMessage(userId, input, timing);
+          if (timing) logLatency({ validate, ...timing, total: performance.now() - t0 });
+          return message;
         },
-        (raw) => sendSchema.parse(raw),
+        (raw) => {
+          const t0 = performance.now();
+          const input = sendSchema.parse(raw);
+          return { ...input, t0, validate: performance.now() - t0 };
+        },
       ),
     );
 
