@@ -94,6 +94,7 @@ export function initSocket(httpServer: HttpServer) {
     const userId: string = socket.data.userId;
     const allowSend = makeLimiter();
     const allowChange = makeLimiter(40);
+    const allowSeen = makeLimiter(20);
 
     // ---- presence ----
     const count = (online.get(userId) ?? 0) + 1;
@@ -153,6 +154,7 @@ export function initSocket(httpServer: HttpServer) {
       'conversation:seen',
       handle(
         async ({ conversationId }: z.infer<typeof seenSchema>) => {
+          if (!allowSeen()) throw new HttpError(429, 'You are doing that too fast');
           if (!socket.rooms.has(convRoom(conversationId))) throw new HttpError(403, 'Not a member of this conversation');
           return markConversationSeen(userId, conversationId);
         },
