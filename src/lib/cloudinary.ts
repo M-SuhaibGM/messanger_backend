@@ -20,9 +20,15 @@ const ALLOWED_FORMATS = {
   video: 'mp4,webm,mov',
 };
 
+// Built right after upload so the first chat view is a cache hit. Must match thumbUrl() in the frontend's lib/media.ts exactly.
+const EAGER = {
+  image: 'c_limit,w_512,h_512,q_auto,f_webp',
+  video: 'so_0,c_fill,w_512,h_512,q_auto,f_jpg',
+};
+
 /** Signed parameters for a direct browser -> Cloudinary upload. The API secret never leaves the server. */
 export function signUpload(kind: 'image' | 'video') {
-  const params = { allowed_formats: ALLOWED_FORMATS[kind], folder: 'messenger', timestamp: Math.round(Date.now() / 1000) };
+  const params = { allowed_formats: ALLOWED_FORMATS[kind], eager: EAGER[kind], eager_async: true, folder: 'messenger', timestamp: Math.round(Date.now() / 1000) };
   return {
     ...params,
     cloudName: env.CLOUDINARY_CLOUD_NAME!,
