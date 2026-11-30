@@ -33,6 +33,7 @@ Browser (Vercel)  ──HTTPS──▶  /api/*      REST: auth, users, conversat
 | `POST /conversations`                  | `{ userId }` 1:1, or `{ isGroup:true, name, members }`; everyone must be in your invite list (403 otherwise) |
 | `GET /conversations/:id`               | details + members                                    |
 | `GET /conversations/:id/messages`      | `?limit=50&before=<ISO date>` → `{ messages, hasMore }` |
+| `DELETE /conversations/:id/messages`   | clear all messages for everyone (members only)       |
 | `DELETE /conversations/:id`            | delete (members only)                                |
 | `POST /upload`                         | multipart field `file` (image ≤ 5 MB or MP4/WebM/MOV video ≤ 20 MB) → `{ url, width, height, type }` via Cloudinary; videos have `/video/upload/` in the URL |
 | `GET /health`                          | health check (no auth)                               |
@@ -49,6 +50,7 @@ Handshake: `io(API_URL, { auth: { token: accessToken } })`. Rejected with `UNAUT
 | server → client  | `message:update`     | edited / reacted / deleted message (same shape) |
 | server → client  | `message:seen`       | `{ conversationId, messageId, userId }`: `userId` has seen that message (the newest one) |
 | server → client  | `conversation:new` / `conversation:remove` | conversation / `{ id }` |
+| server → client  | `conversation:clear` | `{ id }`: all messages of that conversation were deleted |
 | server → client  | `invite:new` / `invite:accepted` / `invite:declined` / `invite:removed` | `{ id }` (client reloads its invite list) |
 | server → client  | `presence:list` / `presence:online` / `presence:offline` | `string[]` / `userId` |
 

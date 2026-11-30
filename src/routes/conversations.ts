@@ -6,7 +6,7 @@ import { prisma, publicUser } from '../lib/prisma';
 import { badRequest, forbidden, notFound } from '../lib/errors';
 import { listMessages } from '../services/messages';
 import { getConnections } from '../services/invites';
-import { closeConversationRoom, emitToUsers, joinUsersToConversation } from '../socket/io';
+import { closeConversationRoom, emitToConversation, emitToUsers, joinUsersToConversation } from '../socket/io';
 
 const router = Router();
 router.use(requireAuth);
@@ -127,6 +127,14 @@ router.get('/:id/messages', async (req, res) => {
 
   await getMemberConversation(req, id);
   res.json(await listMessages(id, { before: query.before, limit: query.limit }));
+});
+
+router.delete('/:id/messages', async (req, res) => {
+  const conversation = await getMemberConversation(req, objectId.parse(req.params.id));
+  await prisma.message.deleteMany({ where: { conversationId: conversation.id } });
+  await prisma.conversation.update({ where: { id: conversation.id }, data: { lastReaction: null } });
+  emitToConversation(conversation.id, 'conversation:clear', { id: conversation.id });
+  res.json({ ok: true });
 });
 
 router.delete('/:id', async (req, res) => {
