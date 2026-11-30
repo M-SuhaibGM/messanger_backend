@@ -127,13 +127,17 @@ export function initSocket(httpServer: HttpServer) {
       ),
     );
 
-    // Reactions / edits / deletes: membership is checked against the database (the message knows its conversation).
+    // Reactions / edits / deletes only know a message id, so membership is "the message belongs to one of the conv: rooms
+    // this socket joined" (same source of truth as send / seen). The services put that list in their query.
+    const roomPrefix = convRoom('');
+    const myConversations = () => [...socket.rooms].filter((r) => r.startsWith(roomPrefix)).map((r) => r.slice(roomPrefix.length));
+
     socket.on(
       'message:react',
       handle(
         async ({ messageId, emoji }: z.infer<typeof reactSchema>) => {
           if (!allowChange()) throw new HttpError(429, 'You are doing that too fast');
-          return reactToMessage(userId, messageId, emoji);
+          return reactToMessage(socket.data.user, myConversations(), messageId, emoji);
         },
         (raw) => reactSchema.parse(raw),
       ),
@@ -144,7 +148,7 @@ export function initSocket(httpServer: HttpServer) {
       handle(
         async ({ messageId, body }: z.infer<typeof editSchema>) => {
           if (!allowChange()) throw new HttpError(429, 'You are doing that too fast');
-          return editMessage(userId, messageId, body);
+          return editMessage(socket.data.user, myConversations(), messageId, body);
         },
         (raw) => editSchema.parse(raw),
       ),
@@ -155,7 +159,7 @@ export function initSocket(httpServer: HttpServer) {
       handle(
         async ({ messageId }: z.infer<typeof deleteSchema>) => {
           if (!allowChange()) throw new HttpError(429, 'You are doing that too fast');
-          return deleteMessage(userId, messageId);
+          return deleteMessage(socket.data.user, myConversations(), messageId);
         },
         (raw) => deleteSchema.parse(raw),
       ),

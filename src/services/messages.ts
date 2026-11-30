@@ -148,132 +148,156 @@ export async function listMessages(conversationId: string, opts: { before?: Date
   return { messages: rows.slice(0, opts.limit).reverse(), hasMore };
 }
 
-/** Loads a message and makes sure `userId` belongs to its conversation. */
-async function getMessageForMember(userId: string, messageId: string) {
-  const message = await prisma.message.findUnique({
-    where: { id: messageId },
-    select: { id: true, senderId: true, conversationId: true, body: true, image: true, deletedAt: true, reactions: true },
-  });
-  if (!message) throw notFound('Message not found');
-  const member = await prisma.conversation.count({ where: { id: message.conversationId, userIds: { has: userId } } });
-  if (!member) throw forbidden('Not a member of this conversation');
-  return message;
-}
+type RawDate = { $date: string | { $numberLong: string } };
+type RawMessage = {
+  _id: Oid;
+  createdAt: RawDate;
+  body?: string | null;
+  image?: string | null;
+  editedAt?: RawDate | null;
+  deletedAt?: RawDate | null;
+  reactions?: { userId: Oid; emoji: string }[];
+  replyToId?: Oid | null;
+  seenIds?: Oid[];
+  conversationId: Oid;
+  senderId: Oid;
+};
+
+const oid = (id: string) => ({ $oid: id });
+const toDate = (d?: RawDate | null) => (d ? new Date(typeof d.$date === 'string' ? d.$date : Number(d.$date.$numberLong)) : null);
 
 const withInclude = (id: string) => prisma.message.findUniqueOrThrow({ where: { id }, include: messageInclude });
 
+type Change = {
+  update: object | object[];
+  /** Extra match conditions. */
+  filter?: object;
+  /** Only the sender may do this; this text is the error otherwise. */
+  own?: string;
+  /** Text messages only. */
+  text?: boolean;
+  /** An already-deleted message is not an error: there is just nothing to do. */
+  deletedOk?: boolean;
+};
+
+/**
+ * One findAndModify on Message that returns the new document. The caller's conversations (their socket rooms) and
+ * "not deleted" / "is mine" are part of the query, so the checks cost no extra reads. Returns null when there was
+ * nothing to change; otherwise a failed match costs one read to tell the client why.
+ */
+async function change(me: PublicUser, conversationIds: string[], messageId: string, c: Change) {
+  const res = (await prisma.$runCommandRaw({
+    findAndModify: 'Message',
+    query: {
+      _id: oid(messageId),
+      conversationId: { $in: conversationIds.map(oid) },
+      deletedAt: null,
+      ...(c.own ? { senderId: oid(me.id) } : {}),
+      ...c.filter,
+    },
+    update: c.update,
+    new: true,
+  } as Prisma.InputJsonObject)) as { value: RawMessage | null };
+  if (res.value) return res.value;
+
+  const m = await prisma.message.findUnique({ where: { id: messageId }, select: { senderId: true, conversationId: true, deletedAt: true, body: true } });
+  if (!m) throw notFound('Message not found');
+  if (!conversationIds.includes(m.conversationId)) throw forbidden('Not a member of this conversation');
+  if (c.own && m.senderId !== me.id) throw forbidden(c.own);
+  if (m.deletedAt && !c.deletedOk) throw badRequest('This message was deleted');
+  if (c.text && !m.body) throw badRequest('Only text messages can be edited');
+  return null;
+}
+
+/** Builds the `message:update` payload (same shape as before) from the returned document, and broadcasts it. */
+async function publish(raw: RawMessage, me: PublicUser) {
+  // `sender` is me for edit/delete and usually someone else for a reaction; `replyTo` only exists on replies.
+  const [sender, replyTo] = await Promise.all([
+    raw.senderId.$oid === me.id ? me : prisma.user.findUniqueOrThrow({ where: { id: raw.senderId.$oid }, ...publicUser }),
+    raw.replyToId ? prisma.message.findUnique({ where: { id: raw.replyToId.$oid }, ...messageInclude.replyTo }) : null,
+  ]);
+  const message = {
+    id: raw._id.$oid,
+    createdAt: toDate(raw.createdAt),
+    body: raw.body ?? null,
+    image: raw.image ?? null,
+    editedAt: toDate(raw.editedAt),
+    deletedAt: toDate(raw.deletedAt),
+    reactions: (raw.reactions ?? []).map((r) => ({ userId: r.userId.$oid, emoji: r.emoji })),
+    replyToId: raw.replyToId?.$oid ?? null,
+    seenIds: (raw.seenIds ?? []).map((i) => i.$oid),
+    conversationId: raw.conversationId.$oid,
+    senderId: raw.senderId.$oid,
+    sender,
+    replyTo,
+  };
+  emitToConversation(message.conversationId, 'message:update', message);
+  return message;
+}
+
+/** One findAndModify on the conversation, in the background; the members are told only if it matched. */
+function patchConversation(conversationId: string, match: object, update: object, event: object) {
+  prisma
+    .$runCommandRaw({ findAndModify: 'Conversation', query: { _id: oid(conversationId), ...match }, update, fields: { _id: 1 } } as Prisma.InputJsonObject)
+    .then((r) => (r as { value: unknown }).value && emitToConversation(conversationId, 'conversation:reaction', { conversationId, ...event }))
+    .catch((e) => console.error('lastReaction sync failed', e));
+}
+
 /**
  * Set, change or remove my reaction. `emoji: null` removes it; sending the emoji I already have also removes it
- * (tap again to undo). Everyone in the conversation gets the updated message.
+ * (tap again to undo). The toggle runs inside Mongo as an update pipeline, so it needs no read first.
  */
-export async function reactToMessage(userId: string, messageId: string, emoji: string | null) {
-  const message = await getMessageForMember(userId, messageId);
-  if (message.deletedAt) throw badRequest('This message was deleted');
+export async function reactToMessage(me: PublicUser, conversationIds: string[], messageId: string, emoji: string | null) {
+  const mine = oid(me.id);
+  const filter = (cond: object) => ({ $filter: { input: { $ifNull: ['$reactions', []] }, as: 'r', cond } });
+  const others = filter({ $ne: ['$$r.userId', mine] });
+  const same = { $gt: [{ $size: filter({ $and: [{ $eq: ['$$r.userId', mine] }, { $eq: ['$$r.emoji', { $literal: emoji }] }] }) }, 0] };
+  const reactions =
+    emoji === null ? others : { $cond: [same, others, { $concatArrays: [others, [{ userId: mine, emoji: { $literal: emoji } }]] }] };
 
-  const mine = (message.reactions ?? []).find((r) => r.userId === userId);
-  const next = emoji && mine?.emoji !== emoji ? emoji : null;
+  // Never null: `change` throws unless it matched (only edit / delete can have "nothing to do").
+  const message = await publish((await change(me, conversationIds, messageId, { update: [{ $set: { reactions } }] }))!, me);
 
-  if (mine) {
-    await prisma.message.update({ where: { id: messageId }, data: { reactions: { deleteMany: { where: { userId } } } } });
-  }
+  // Keep `Conversation.lastReaction` (the chat-list preview) in step. A new reaction is the latest activity and moves
+  // the chat up; removing mine clears the preview only if it is the one shown.
+  const next = message.reactions.find((r) => r.userId === me.id)?.emoji ?? null;
   if (next) {
-    await prisma.message.update({ where: { id: messageId }, data: { reactions: { push: { userId, emoji: next } } } });
+    const at = new Date();
+    const lastReaction = { messageId, userId: me.id, emoji: next, at, body: message.body ? message.body.slice(0, 120) : null, image: message.image };
+    const stored = { ...lastReaction, messageId: oid(messageId), userId: mine, at: { $date: at.toISOString() } };
+    patchConversation(message.conversationId, {}, { $set: { lastReaction: stored, lastMessageAt: stored.at } }, { lastReaction, lastMessageAt: at });
+  } else {
+    patchConversation(
+      message.conversationId,
+      { 'lastReaction.messageId': oid(messageId), 'lastReaction.userId': mine },
+      { $unset: { lastReaction: '' } },
+      { lastReaction: null },
+    );
   }
-
-  const updated = await withInclude(messageId);
-  emitToConversation(message.conversationId, 'message:update', updated);
-  await syncLastReaction(userId, message, next);
-  return updated;
+  return message;
 }
 
-/**
- * Keep `Conversation.lastReaction` in step with the reaction that just changed, and tell the members so their chat
- * list can show it. A new reaction becomes the latest activity (and moves the chat up); removing the one that is
- * currently shown clears it. Never lets a failure here break the reaction itself.
- */
-async function syncLastReaction(
-  userId: string,
-  message: { id: string; conversationId: string; body: string | null; image: string | null },
-  emoji: string | null,
-) {
-  try {
-    if (emoji) {
-      const at = new Date();
-      const lastReaction = {
-        messageId: message.id,
-        userId,
-        emoji,
-        at,
-        body: message.body ? message.body.slice(0, 120) : null,
-        image: message.image,
-      };
-      await prisma.conversation.update({
-        where: { id: message.conversationId },
-        data: { lastReaction, lastMessageAt: at },
-        select: { id: true },
-      });
-      emitToConversation(message.conversationId, 'conversation:reaction', { conversationId: message.conversationId, lastReaction, lastMessageAt: at });
-      return;
-    }
-
-    const conversation = await prisma.conversation.findUnique({
-      where: { id: message.conversationId },
-      select: { lastReaction: true },
-    });
-    const shown = conversation?.lastReaction;
-    if (shown && shown.messageId === message.id && shown.userId === userId) {
-      await prisma.conversation.update({ where: { id: message.conversationId }, data: { lastReaction: { unset: true } }, select: { id: true } });
-      emitToConversation(message.conversationId, 'conversation:reaction', { conversationId: message.conversationId, lastReaction: null });
-    }
-  } catch (e) {
-    console.error('lastReaction sync failed', e);
-  }
-}
-
-/** Change the text of one of my own messages. */
-export async function editMessage(userId: string, messageId: string, body: string) {
-  const message = await getMessageForMember(userId, messageId);
-  if (message.senderId !== userId) throw forbidden('You can only edit your own messages');
-  if (message.deletedAt) throw badRequest('This message was deleted');
-  if (!message.body) throw badRequest('Only text messages can be edited');
-
-  const text = body.trim();
-  if (!text) throw badRequest('Message is empty');
-  if (text === message.body) return withInclude(messageId);
-
-  const updated = await prisma.message.update({
-    where: { id: messageId },
-    data: { body: text, editedAt: new Date() },
-    include: messageInclude,
+/** Change the text of one of my own messages (`body` is already trimmed and non-empty by the socket schema). */
+export async function editMessage(me: PublicUser, conversationIds: string[], messageId: string, body: string) {
+  const raw = await change(me, conversationIds, messageId, {
+    own: 'You can only edit your own messages',
+    text: true,
+    filter: { body: { $nin: [null, body] } }, // same text: nothing to change
+    update: { $set: { body, editedAt: { $date: new Date().toISOString() } } },
   });
-  emitToConversation(message.conversationId, 'message:update', updated);
-  return updated;
-}
-
-/** A deleted message must not keep showing a reaction preview in the chat list. */
-async function clearLastReactionOf(conversationId: string, messageId: string) {
-  try {
-    const conversation = await prisma.conversation.findUnique({ where: { id: conversationId }, select: { lastReaction: true } });
-    if (conversation?.lastReaction?.messageId !== messageId) return;
-    await prisma.conversation.update({ where: { id: conversationId }, data: { lastReaction: { unset: true } }, select: { id: true } });
-    emitToConversation(conversationId, 'conversation:reaction', { conversationId, lastReaction: null });
-  } catch (e) {
-    console.error('lastReaction clear failed', e);
-  }
+  return raw ? publish(raw, me) : withInclude(messageId);
 }
 
 /** "Delete for everyone": the row stays (so replies to it still make sense) but text, image and reactions are gone. */
-export async function deleteMessage(userId: string, messageId: string) {
-  const message = await getMessageForMember(userId, messageId);
-  if (message.senderId !== userId) throw forbidden('You can only delete your own messages');
-  if (message.deletedAt) return withInclude(messageId);
-
-  const updated = await prisma.message.update({
-    where: { id: messageId },
-    data: { body: null, image: null, deletedAt: new Date(), reactions: { set: [] } },
-    include: messageInclude,
+export async function deleteMessage(me: PublicUser, conversationIds: string[], messageId: string) {
+  const raw = await change(me, conversationIds, messageId, {
+    own: 'You can only delete your own messages',
+    deletedOk: true,
+    update: { $set: { body: null, image: null, deletedAt: { $date: new Date().toISOString() }, reactions: [] } },
   });
-  emitToConversation(message.conversationId, 'message:update', updated);
-  await clearLastReactionOf(message.conversationId, messageId);
-  return updated;
+  if (!raw) return withInclude(messageId);
+  const message = await publish(raw, me);
+  // A deleted message must not keep showing a reaction preview in the chat list.
+  patchConversation(message.conversationId, { 'lastReaction.messageId': oid(messageId) }, { $unset: { lastReaction: '' } }, { lastReaction: null });
+  return message;
 }
