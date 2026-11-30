@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { prisma, messageInclude, publicUser } from '../lib/prisma';
 import { badRequest, forbidden, notFound } from '../lib/errors';
@@ -6,9 +7,12 @@ import { sendPushToUsers } from '../lib/push';
 
 type PublicUser = Prisma.UserGetPayload<typeof publicUser>;
 
+/** 24-hex ObjectId made here (4-byte timestamp + 8 random bytes), so the insert needs no read-back. */
+const newObjectId = () => Math.floor(Date.now() / 1000).toString(16).padStart(8, '0') + randomBytes(8).toString('hex');
+
 /**
- * One insert. The payload is built in memory: `sender` is the caller's cached public profile and `replyTo` comes from
- * the single read that also checks the quoted message belongs to this conversation.
+ * One raw insert. The payload is built in memory from the input, the new id and createdAt: `sender` is the caller's
+ * cached public profile and `replyTo` comes from the single read that also checks the quoted message belongs to this conversation.
  */
 export async function createMessage(
   sender: PublicUser,
@@ -28,17 +32,44 @@ export async function createMessage(
   }
 
   const t0 = performance.now();
-  const row = await prisma.message.create({
-    data: {
-      body: input.body || null,
-      image: input.image || null,
-      conversationId: input.conversationId,
-      senderId: sender.id,
-      seenIds: [sender.id],
-      replyToId: input.replyToId ?? null,
-    },
-  });
-  const message = { ...row, sender, replyTo };
+  const id = newObjectId();
+  const createdAt = new Date();
+  const body = input.body || null;
+  const image = input.image || null;
+  const res = (await prisma.$runCommandRaw({
+    insert: 'Message',
+    documents: [
+      {
+        _id: { $oid: id },
+        createdAt: { $date: createdAt.toISOString() },
+        body,
+        image,
+        reactions: [],
+        replyToId: input.replyToId ? { $oid: input.replyToId } : null,
+        seenIds: [{ $oid: sender.id }],
+        conversationId: { $oid: input.conversationId },
+        senderId: { $oid: sender.id },
+      },
+    ],
+  })) as { writeErrors?: unknown[] };
+  // The command returns ok:1 even when the write itself failed.
+  if (res.writeErrors?.length) throw new Error(`message insert failed: ${JSON.stringify(res.writeErrors)}`);
+
+  const message = {
+    id,
+    createdAt,
+    body,
+    image,
+    editedAt: null,
+    deletedAt: null,
+    reactions: [],
+    replyToId: input.replyToId ?? null,
+    seenIds: [sender.id],
+    conversationId: input.conversationId,
+    senderId: sender.id,
+    sender,
+    replyTo,
+  };
 
   // Broadcast first, then do the bookkeeping: receivers shouldn't wait for it.
   const t1 = performance.now();
@@ -48,28 +79,29 @@ export async function createMessage(
     timing.emit = performance.now() - t1;
   }
 
-  prisma.conversation
-    .update({
-      where: { id: input.conversationId },
-      data: { lastMessageAt: message.createdAt },
-      select: { id: true },
+  // One round trip: bump lastMessageAt and get back what the push needs (name, isGroup, members).
+  prisma
+    .$runCommandRaw({
+      findAndModify: 'Conversation',
+      query: { _id: { $oid: input.conversationId } },
+      update: { $set: { lastMessageAt: { $date: createdAt.toISOString() } } },
+      fields: { name: 1, isGroup: 1, userIds: 1 },
     })
-    .catch((e) => console.error('lastMessageAt update failed', e));
-
-  notifyOthers(message).catch((e) => console.error('push notify failed', e));
+    .then((r) => {
+      const conversation = (r as { value: { name?: string | null; isGroup?: boolean | null; userIds?: Oid[] } | null }).value;
+      return conversation && notifyOthers(message, conversation);
+    })
+    .catch((e) => console.error('conversation bump / push notify failed', e));
 
   return message;
 }
 
 /** Web Push to the other members, so their phone / desktop shows it even when the site is closed. */
-async function notifyOthers(message: { conversationId: string; senderId: string; body: string | null; image: string | null; sender: { name: string | null } }) {
-  const conversation = await prisma.conversation.findUnique({
-    where: { id: message.conversationId },
-    select: { name: true, isGroup: true, userIds: true },
-  });
-  if (!conversation) return;
-
-  const recipients = conversation.userIds.filter((id) => id !== message.senderId);
+async function notifyOthers(
+  message: { conversationId: string; senderId: string; body: string | null; image: string | null; sender: { name: string | null } },
+  conversation: { name?: string | null; isGroup?: boolean | null; userIds?: Oid[] },
+) {
+  const recipients = (conversation.userIds ?? []).map((o) => o.$oid).filter((id) => id !== message.senderId);
   const sender = message.sender.name || 'Someone';
   const text = message.body?.trim() || '📷 Photo';
   const clip = (s: string) => (s.length > 140 ? `${s.slice(0, 137)}…` : s);
