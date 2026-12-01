@@ -81,7 +81,11 @@ model Conversation {
   lastMessageAt DateTime  @default(now())
   name          String?
   description   String?
+  // Group photo (https URL). When unset, clients draw a collage of the first members.
+  image         String?
   Creater       String?
+  // The group admin. Groups made before this field existed have none: the admin is then the member named `Creater`.
+  creatorId     String?   @db.ObjectId
   isGroup       Boolean?
   messages      Message[]
   userIds       String[]  @db.ObjectId

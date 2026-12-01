@@ -30,8 +30,11 @@ Browser (Vercel)  ──HTTPS──▶  /api/*      REST: auth, users, conversat
 | `POST /invites/:id/accept`             | recipient accepts → both appear in each other's People |
 | `DELETE /invites/:id`                  | decline (recipient: status becomes `DECLINED`, can still be accepted later) / cancel (sender: deleted) a **pending** invite |
 | `GET /conversations`                   | my conversations (latest message only)               |
-| `POST /conversations`                  | `{ userId }` 1:1, or `{ isGroup:true, name, description?, members }`; everyone must be in your invite list (403 otherwise) |
+| `POST /conversations`                  | `{ userId }` 1:1, or `{ isGroup:true, name, description?, image?, members }`; everyone must be in your invite list (403 otherwise) |
 | `GET /conversations/:id`               | details + members                                    |
+| `PATCH /conversations/:id`             | group admin only: `{ name?, description?, image? }` (`image: null` removes the photo) |
+| `POST /conversations/:id/members`      | group admin only: `{ members: [id] }`, from the admin's invite list |
+| `GET /conversations/:id/search`        | `?q=text` → matching messages (newest first, max 50) |
 | `GET /conversations/:id/messages`      | `?limit=50&before=<ISO date>` → `{ messages, hasMore }` |
 | `DELETE /conversations/:id/messages`   | clear the chat for you only (members only); others keep their messages |
 | `DELETE /conversations/:id`            | delete (members only)                                |
@@ -51,6 +54,7 @@ Handshake: `io(API_URL, { auth: { token: accessToken } })`. Rejected with `UNAUT
 | server → client  | `message:update`     | edited / reacted / deleted message (same shape) |
 | server → client  | `message:seen`       | `{ conversationId, messageId, userId }`: `userId` has seen that message (the newest one) |
 | server → client  | `conversation:new` / `conversation:remove` | conversation / `{ id }` |
+| server → client  | `conversation:update` | `{ id, name, description, image, users }`: a group changed or got new members |
 | server → client  | `conversation:clear` | `{ id }`: you cleared that conversation (sent to your own devices only) |
 | server → client  | `invite:new` / `invite:accepted` / `invite:declined` / `invite:removed` | `{ id }` (client reloads its invite list) |
 | server → client  | `presence:list` / `presence:online` / `presence:offline` | `string[]` / `userId` |

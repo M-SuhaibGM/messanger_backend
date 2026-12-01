@@ -29,6 +29,23 @@ async function getMemberConversation(req: Request, conversationId: string) {
   return conversation;
 }
 
+/** Only the group's admin (its creator) may change it. Older groups have no creatorId: the member named `Creater` is the admin. */
+async function getAdminGroup(req: Request, conversationId: string) {
+  const conversation = await getMemberConversation(req, conversationId);
+  const self = me(req);
+  const isAdmin = conversation.creatorId
+    ? conversation.creatorId === self.id
+    : conversation.users.find((u) => u.id === self.id)?.name === conversation.Creater;
+  if (!conversation.isGroup) throw badRequest('This is not a group');
+  if (!isAdmin) throw forbidden('Only the group admin can do this');
+  return conversation;
+}
+
+/** What members need to refresh after a group changes. */
+const groupUpdate = (c: { id: string; name: string | null; description: string | null; image: string | null; users: unknown[] }) => ({
+  id: c.id, name: c.name, description: c.description, image: c.image, users: c.users,
+});
+
 /** When this user last cleared the chat (messages up to then are hidden from them only). */
 const clearedAtOf = (userId: string, conversationId: string) =>
   prisma.chatClear.findUnique({ where: { userId_conversationId: { userId, conversationId } } }).then((c) => c?.at);
@@ -63,8 +80,17 @@ const createSchema = z.object({
   userId: objectId.optional(), // 1:1 chat
   name: z.string().trim().min(1, 'Group name is required').max(80).optional(), // group
   description: z.string().trim().max(200).optional(), // group
+  image: z.string().url().max(2000).startsWith('https://').optional(), // group photo
   members: z.array(objectId).max(100).optional(), // group
 });
+
+const updateSchema = z.object({
+  name: z.string().trim().min(1, 'Group name is required').max(80).optional(),
+  description: z.string().trim().max(200).optional(),
+  image: z.string().url().max(2000).startsWith('https://').nullable().optional(), // null removes the photo
+});
+
+const addMembersSchema = z.object({ members: z.array(objectId).min(1).max(100) });
 
 router.post('/', validate(createSchema), async (req, res) => {
   const self = me(req);
@@ -88,8 +114,10 @@ router.post('/', validate(createSchema), async (req, res) => {
       data: {
         name: body.name,
         description: body.description || null,
+        image: body.image ?? null,
         isGroup: true,
         Creater: creator?.name ?? self.email,
+        creatorId: self.id,
         users: { connect: memberIds.map((id) => ({ id })) },
       },
       include: { users: publicUser, messages: true },
@@ -147,6 +175,56 @@ router.get('/:id/messages', async (req, res) => {
 });
 
 // "Clear chat": hides the history for the caller only (all their devices); the other members keep their messages.
+// Search a conversation's messages by text (newest first), skipping what this user cleared.
+router.get('/:id/search', async (req, res) => {
+  const id = objectId.parse(req.params.id);
+  const { q } = z.object({ q: z.string().trim().min(1).max(100) }).parse(req.query);
+  await getMemberConversation(req, id);
+  const after = await clearedAtOf(me(req).id, id);
+  res.json(
+    await prisma.message.findMany({
+      where: { conversationId: id, deletedAt: null, body: { contains: q, mode: 'insensitive' }, ...(after && { createdAt: { gt: after } }) },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      select: { id: true, body: true, createdAt: true, senderId: true },
+    }),
+  );
+});
+
+// Admin: change the group's name, description or photo.
+router.patch('/:id', validate(updateSchema), async (req, res) => {
+  const group = await getAdminGroup(req, objectId.parse(req.params.id));
+  const body = req.body as z.infer<typeof updateSchema>;
+  const updated = await prisma.conversation.update({
+    where: { id: group.id },
+    data: { name: body.name, description: body.description === undefined ? undefined : body.description || null, image: body.image },
+    include: { users: publicUser },
+  });
+  emitToUsers(updated.userIds, 'conversation:update', groupUpdate(updated));
+  res.json(groupUpdate(updated));
+});
+
+// Admin: add people from the admin's invite list.
+router.post('/:id/members', validate(addMembersSchema), async (req, res) => {
+  const group = await getAdminGroup(req, objectId.parse(req.params.id));
+  const ids = [...new Set((req.body as z.infer<typeof addMembersSchema>).members)].filter((id) => !group.userIds.includes(id));
+  if (!ids.length) throw badRequest('They are already in the group');
+
+  const connections = await getConnections(me(req));
+  if (ids.some((id) => !connections.has(id))) throw forbidden('You can only add people from your invite list');
+  if ((await prisma.user.count({ where: { id: { in: ids } } })) !== ids.length) throw badRequest('One or more members do not exist');
+
+  const updated = await prisma.conversation.update({
+    where: { id: group.id },
+    data: { users: { connect: ids.map((id) => ({ id })) } },
+    include: { ...listInclude },
+  });
+  joinUsersToConversation(ids, group.id);
+  emitToUsers(ids, 'conversation:new', updated); // the new members get the group in their list
+  emitToUsers(group.userIds, 'conversation:update', groupUpdate(updated)); // the old members see the new people
+  res.json(groupUpdate(updated));
+});
+
 router.delete('/:id/messages', async (req, res) => {
   const userId = me(req).id;
   const conversation = await getMemberConversation(req, objectId.parse(req.params.id));
