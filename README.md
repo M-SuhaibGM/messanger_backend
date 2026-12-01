@@ -34,6 +34,9 @@ Browser (Vercel)  ──HTTPS──▶  /api/*      REST: auth, users, conversat
 | `GET /conversations/:id`               | details + members                                    |
 | `PATCH /conversations/:id`             | group admin only: `{ name?, description?, image? }` (`image: null` removes the photo) |
 | `POST /conversations/:id/members`      | group admin only: `{ members: [id] }`, from the admin's invite list |
+| `DELETE /conversations/:id/members/:userId` | group admin only: remove someone else from the group |
+| `POST /conversations/:id/leave`        | leave the group (another member becomes admin if you were the only admin) |
+| `POST` / `DELETE /conversations/:id/admins/:userId` | group admin only: make a member admin / dismiss an admin (one admin always stays) |
 | `GET /conversations/:id/search`        | `?q=text` → matching messages (newest first, max 50) |
 | `GET /conversations/:id/messages`      | `?limit=50&before=<ISO date>` → `{ messages, hasMore }` |
 | `DELETE /conversations/:id/messages`   | clear the chat for you only (members only); others keep their messages |
@@ -54,7 +57,7 @@ Handshake: `io(API_URL, { auth: { token: accessToken } })`. Rejected with `UNAUT
 | server → client  | `message:update`     | edited / reacted / deleted message (same shape) |
 | server → client  | `message:seen`       | `{ conversationId, messageId, userId }`: `userId` has seen that message (the newest one) |
 | server → client  | `conversation:new` / `conversation:remove` | conversation / `{ id }` |
-| server → client  | `conversation:update` | `{ id, name, description, image, users }`: a group changed or got new members |
+| server → client  | `conversation:update` | `{ id, name, description, image, users, adminIds }`: a group changed, got new members or new admins; removed / leaving members get `conversation:remove` |
 | server → client  | `conversation:clear` | `{ id }`: you cleared that conversation (sent to your own devices only) |
 | server → client  | `invite:new` / `invite:accepted` / `invite:declined` / `invite:removed` | `{ id }` (client reloads its invite list) |
 | server → client  | `presence:list` / `presence:online` / `presence:offline` | `string[]` / `userId` |

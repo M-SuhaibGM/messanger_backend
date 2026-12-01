@@ -34,5 +34,11 @@ export const joinUsersToConversation = (userIds: string[], conversationId: strin
   getIO().in(userIds.map(userRoom)).socketsJoin(convRoom(conversationId));
 };
 
+/** Stop live sockets of these users from receiving events of a conversation (they left or were removed). */
+export const leaveUsersFromConversation = (userIds: string[], conversationId: string) => {
+  if (!userIds.length) return;
+  getIO().in(userIds.map(userRoom)).socketsLeave(convRoom(conversationId));
+};
+
 export const closeConversationRoom = (conversationId: string) =>
   getIO().in(convRoom(conversationId)).socketsLeave(convRoom(conversationId));

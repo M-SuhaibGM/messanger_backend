@@ -6,7 +6,7 @@ import { prisma, publicUser } from '../lib/prisma';
 import { badRequest, forbidden, notFound } from '../lib/errors';
 import { listMessages } from '../services/messages';
 import { getConnections } from '../services/invites';
-import { closeConversationRoom, emitToUsers, joinUsersToConversation } from '../socket/io';
+import { closeConversationRoom, emitToUsers, joinUsersToConversation, leaveUsersFromConversation } from '../socket/io';
 
 const router = Router();
 router.use(requireAuth);
@@ -29,22 +29,52 @@ async function getMemberConversation(req: Request, conversationId: string) {
   return conversation;
 }
 
-/** Only the group's admin (its creator) may change it. Older groups have no creatorId: the member named `Creater` is the admin. */
+type Group = Awaited<ReturnType<typeof getMemberConversation>>;
+
+/** The group's admins. Older groups have no list yet: the members named `Creater` are the admins (same rule as the client's `groupAdminIds`). */
+const adminIdsOf = (c: Pick<Group, 'adminIds' | 'Creater' | 'users'>) =>
+  c.adminIds.length ? c.adminIds : c.users.filter((u) => !!c.Creater && u.name === c.Creater).map((u) => u.id);
+
+/** Only a group admin may change the group. */
 async function getAdminGroup(req: Request, conversationId: string) {
   const conversation = await getMemberConversation(req, conversationId);
-  const self = me(req);
-  const isAdmin = conversation.creatorId
-    ? conversation.creatorId === self.id
-    : conversation.users.find((u) => u.id === self.id)?.name === conversation.Creater;
   if (!conversation.isGroup) throw badRequest('This is not a group');
-  if (!isAdmin) throw forbidden('Only the group admin can do this');
+  if (!adminIdsOf(conversation).includes(me(req).id)) throw forbidden('Only a group admin can do this');
   return conversation;
 }
 
 /** What members need to refresh after a group changes. */
-const groupUpdate = (c: { id: string; name: string | null; description: string | null; image: string | null; users: unknown[] }) => ({
-  id: c.id, name: c.name, description: c.description, image: c.image, users: c.users,
+const groupUpdate = (c: Pick<Group, 'id' | 'name' | 'description' | 'image' | 'users' | 'adminIds' | 'Creater'>) => ({
+  id: c.id, name: c.name, description: c.description, image: c.image, users: c.users, adminIds: adminIdsOf(c),
 });
+
+/** Saves the admin list and tells every member. */
+async function saveAdmins(group: Group, adminIds: string[]) {
+  const updated = await prisma.conversation.update({ where: { id: group.id }, data: { adminIds }, include: { users: publicUser } });
+  emitToUsers(updated.userIds, 'conversation:update', groupUpdate(updated));
+  return groupUpdate(updated);
+}
+
+/** Takes one person out of a group (removed by an admin, or leaving). The group never ends up without an admin. */
+async function removeFromGroup(group: Group, userId: string) {
+  const rest = group.userIds.filter((id) => id !== userId);
+  if (!rest.length) {
+    await prisma.conversation.delete({ where: { id: group.id } });
+    emitToUsers([userId], 'conversation:remove', { id: group.id });
+    closeConversationRoom(group.id);
+    return { ok: true };
+  }
+  const admins = adminIdsOf(group).filter((id) => id !== userId);
+  const updated = await prisma.conversation.update({
+    where: { id: group.id },
+    data: { users: { disconnect: [{ id: userId }] }, adminIds: admins.length ? admins : [rest[0]] },
+    include: { users: publicUser },
+  });
+  emitToUsers([userId], 'conversation:remove', { id: group.id });
+  leaveUsersFromConversation([userId], group.id);
+  emitToUsers(rest, 'conversation:update', groupUpdate(updated));
+  return { ok: true };
+}
 
 /** When this user last cleared the chat (messages up to then are hidden from them only). */
 const clearedAtOf = (userId: string, conversationId: string) =>
@@ -117,7 +147,7 @@ router.post('/', validate(createSchema), async (req, res) => {
         image: body.image ?? null,
         isGroup: true,
         Creater: creator?.name ?? self.email,
-        creatorId: self.id,
+        adminIds: [self.id],
         users: { connect: memberIds.map((id) => ({ id })) },
       },
       include: { users: publicUser, messages: true },
@@ -223,6 +253,39 @@ router.post('/:id/members', validate(addMembersSchema), async (req, res) => {
   emitToUsers(ids, 'conversation:new', updated); // the new members get the group in their list
   emitToUsers(group.userIds, 'conversation:update', groupUpdate(updated)); // the old members see the new people
   res.json(groupUpdate(updated));
+});
+
+const memberParams = z.object({ id: objectId, userId: objectId });
+
+// Admin: remove someone else from the group.
+router.delete('/:id/members/:userId', async (req, res) => {
+  const { id, userId } = memberParams.parse(req.params);
+  const group = await getAdminGroup(req, id);
+  if (userId === me(req).id) throw badRequest('Use "leave" to exit the group');
+  if (!group.userIds.includes(userId)) throw notFound('They are not in this group');
+  res.json(await removeFromGroup(group, userId));
+});
+
+// Any member: leave the group.
+router.post('/:id/leave', async (req, res) => {
+  const group = await getMemberConversation(req, objectId.parse(req.params.id));
+  if (!group.isGroup) throw badRequest('This is not a group');
+  res.json(await removeFromGroup(group, me(req).id));
+});
+
+// Admin: make a member an admin / dismiss an admin (at least one admin stays).
+router.post('/:id/admins/:userId', async (req, res) => {
+  const { id, userId } = memberParams.parse(req.params);
+  const group = await getAdminGroup(req, id);
+  if (!group.userIds.includes(userId)) throw notFound('They are not in this group');
+  res.json(await saveAdmins(group, [...new Set([...adminIdsOf(group), userId])]));
+});
+router.delete('/:id/admins/:userId', async (req, res) => {
+  const { id, userId } = memberParams.parse(req.params);
+  const group = await getAdminGroup(req, id);
+  const admins = adminIdsOf(group).filter((adminId) => adminId !== userId);
+  if (!admins.length) throw badRequest('A group needs at least one admin');
+  res.json(await saveAdmins(group, admins));
 });
 
 router.delete('/:id/messages', async (req, res) => {
