@@ -30,12 +30,12 @@ Browser (Vercel)  ──HTTPS──▶  /api/*      REST: auth, users, conversat
 | `POST /invites/:id/accept`             | recipient accepts → both appear in each other's People |
 | `DELETE /invites/:id`                  | decline (recipient: status becomes `DECLINED`, can still be accepted later) / cancel (sender: deleted) a **pending** invite |
 | `GET /conversations`                   | my conversations (latest message only)               |
-| `POST /conversations`                  | `{ userId }` 1:1, or `{ isGroup:true, name, members }`; everyone must be in your invite list (403 otherwise) |
+| `POST /conversations`                  | `{ userId }` 1:1, or `{ isGroup:true, name, description?, members }`; everyone must be in your invite list (403 otherwise) |
 | `GET /conversations/:id`               | details + members                                    |
 | `GET /conversations/:id/messages`      | `?limit=50&before=<ISO date>` → `{ messages, hasMore }` |
 | `DELETE /conversations/:id/messages`   | clear the chat for you only (members only); others keep their messages |
 | `DELETE /conversations/:id`            | delete (members only)                                |
-| `GET /upload/sign?kind=image\|video`   | signed params for a direct browser → Cloudinary upload: `{ cloudName, apiKey, timestamp, signature, folder, allowed_formats, eager, eager_async }` (the client may cache it for ~10 min). POST everything except `cloudName` as form fields (`apiKey` as `api_key`) with `file` to `https://api.cloudinary.com/v1_1/<cloudName>/<kind>/upload`. `message:send` only accepts media URLs from our Cloudinary account and `messenger/` folder |
+| `GET /upload/sign?kind=image\|video\|audio`   | signed params for a direct browser → Cloudinary upload: `{ cloudName, apiKey, timestamp, signature, folder, allowed_formats, eager, eager_async }` (the client may cache it for ~10 min). `audio` (voice messages) has no `eager` and uploads into `messenger/voice`; it is posted to the `video` endpoint. POST everything except `cloudName` as form fields (`apiKey` as `api_key`) with `file` to `https://api.cloudinary.com/v1_1/<cloudName>/<kind>/upload`. `message:send` only accepts media URLs from our Cloudinary account and `messenger/` folder |
 | `POST /upload`                         | multipart field `file` (image ≤ 10 MB, MP4/WebM/MOV video ≤ 100 MB, or PDF/Word/Excel/PowerPoint/TXT/CSV/ZIP/RAR ≤ 10 MB: the Cloudinary free plan limits) → `{ url, width, height, type: 'image' \| 'video' \| 'file' }`; videos have `/video/upload/` in the URL, documents `/raw/upload/` |
 | `GET /health`                          | health check (no auth)                               |
 
@@ -45,7 +45,7 @@ Handshake: `io(API_URL, { auth: { token: accessToken } })`. Rejected with `UNAUT
 
 | Direction        | Event                | Payload                                   |
 | ---------------- | -------------------- | ----------------------------------------- |
-| client → server  | `message:send`       | `{ conversationId, body?, image?, fileName?, fileSize?, replyToId? }` → ack `{ ok, message \| error }` |
+| client → server  | `message:send`       | `{ conversationId, body?, image?, fileName?, fileSize?, duration?, replyToId? }` (`duration`: seconds, voice messages only) → ack `{ ok, message \| error }` |
 | client → server  | `conversation:seen`  | `{ conversationId }`                      |
 | server → client  | `message:new`        | message with `sender` and a `replyTo` preview, `seenIds` only (to everyone in the conversation, sender included) |
 | server → client  | `message:update`     | edited / reacted / deleted message (same shape) |

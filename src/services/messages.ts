@@ -10,13 +10,16 @@ type PublicUser = Prisma.UserGetPayload<typeof publicUser>;
 /** 24-hex ObjectId made here (4-byte timestamp + 8 random bytes), so the insert needs no read-back. */
 const newObjectId = () => Math.floor(Date.now() / 1000).toString(16).padStart(8, '0') + randomBytes(8).toString('hex');
 
+/** Voice messages are Cloudinary "video" uploads in the messenger/voice folder (see signUpload). */
+const isVoice = (url?: string | null) => !!url && url.includes('/video/upload/') && url.includes('/messenger/voice/');
+
 /**
  * One raw insert. The payload is built in memory from the input, the new id and createdAt: `sender` is the caller's
  * cached public profile and `replyTo` comes from the single read that also checks the quoted message belongs to this conversation.
  */
 export async function createMessage(
   sender: PublicUser,
-  input: { conversationId: string; body?: string; image?: string; fileName?: string; fileSize?: number; replyToId?: string },
+  input: { conversationId: string; body?: string; image?: string; fileName?: string; fileSize?: number; duration?: number; replyToId?: string },
   timing?: Record<string, number>,
 ) {
   let replyTo = null;
@@ -40,6 +43,8 @@ export async function createMessage(
   const isFile = !!image && image.includes('/raw/upload/');
   const fileName = isFile ? input.fileName ?? null : null;
   const fileSize = isFile ? input.fileSize ?? null : null;
+  // The length only makes sense for a voice message.
+  const duration = isVoice(image) ? input.duration ?? null : null;
   const res = (await prisma.$runCommandRaw({
     insert: 'Message',
     documents: [
@@ -50,6 +55,7 @@ export async function createMessage(
         image,
         fileName,
         fileSize,
+        duration,
         reactions: [],
         replyToId: input.replyToId ? { $oid: input.replyToId } : null,
         seenIds: [{ $oid: sender.id }],
@@ -68,6 +74,7 @@ export async function createMessage(
     image,
     fileName,
     fileSize,
+    duration,
     editedAt: null,
     deletedAt: null,
     reactions: [],
@@ -111,7 +118,7 @@ async function notifyOthers(
 ) {
   const recipients = (conversation.userIds ?? []).map((o) => o.$oid).filter((id) => id !== message.senderId);
   const sender = message.sender.name || 'Someone';
-  const text = message.body?.trim() || (message.image?.includes('/raw/upload/') ? `📄 ${message.fileName || 'Document'}` : message.image?.includes('/video/upload/') ? '🎥 Video' : '📷 Photo');
+  const text = message.body?.trim() || (message.image?.includes('/raw/upload/') ? `📄 ${message.fileName || 'Document'}` : isVoice(message.image) ? '🎤 Voice message' : message.image?.includes('/video/upload/') ? '🎥 Video' : '📷 Photo');
   const clip = (s: string) => (s.length > 140 ? `${s.slice(0, 137)}…` : s);
 
   await sendPushToUsers(recipients, {
@@ -164,6 +171,7 @@ type RawMessage = {
   image?: string | null;
   fileName?: string | null;
   fileSize?: number | null;
+  duration?: number | null;
   editedAt?: RawDate | null;
   deletedAt?: RawDate | null;
   reactions?: { userId: Oid; emoji: string }[];
@@ -233,6 +241,7 @@ async function publish(raw: RawMessage, me: PublicUser) {
     image: raw.image ?? null,
     fileName: raw.fileName ?? null,
     fileSize: raw.fileSize ?? null,
+    duration: raw.duration ?? null,
     editedAt: toDate(raw.editedAt),
     deletedAt: toDate(raw.deletedAt),
     reactions: (raw.reactions ?? []).map((r) => ({ userId: r.userId.$oid, emoji: r.emoji })),
@@ -305,7 +314,7 @@ export async function deleteMessage(me: PublicUser, conversationIds: string[], m
   const raw = await change(me, conversationIds, messageId, {
     own: 'You can only delete your own messages',
     deletedOk: true,
-    update: { $set: { body: null, image: null, fileName: null, fileSize: null, deletedAt: { $date: new Date().toISOString() }, reactions: [] } },
+    update: { $set: { body: null, image: null, fileName: null, fileSize: null, duration: null, deletedAt: { $date: new Date().toISOString() }, reactions: [] } },
   });
   if (!raw) return withInclude(messageId);
   const message = await publish(raw, me);

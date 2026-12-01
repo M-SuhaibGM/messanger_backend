@@ -18,6 +18,7 @@ if (uploadsEnabled) {
 const ALLOWED_FORMATS = {
   image: 'jpg,jpeg,png,webp,gif,heic,heif',
   video: 'mp4,webm,mov',
+  audio: 'webm,ogg,m4a,mp4,mp3,wav', // voice messages: uploaded as resource_type video, kept apart by their folder
 };
 
 // Built right after upload so the first chat view is a cache hit. Must match thumbUrl() in the frontend's lib/media.ts exactly.
@@ -27,8 +28,12 @@ const EAGER = {
 };
 
 /** Signed parameters for a direct browser -> Cloudinary upload. The API secret never leaves the server. */
-export function signUpload(kind: 'image' | 'video') {
-  const params = { allowed_formats: ALLOWED_FORMATS[kind], eager: EAGER[kind], eager_async: true, folder: 'messenger', timestamp: Math.round(Date.now() / 1000) };
+export function signUpload(kind: 'image' | 'video' | 'audio') {
+  const timestamp = Math.round(Date.now() / 1000);
+  // Voice has no thumbnail to pre-build; its folder is how the apps tell it from a video.
+  const params = kind === 'audio'
+    ? { allowed_formats: ALLOWED_FORMATS.audio, folder: 'messenger/voice', timestamp }
+    : { allowed_formats: ALLOWED_FORMATS[kind], eager: EAGER[kind], eager_async: true, folder: 'messenger', timestamp };
   return {
     ...params,
     cloudName: env.CLOUDINARY_CLOUD_NAME!,

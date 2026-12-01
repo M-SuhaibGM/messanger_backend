@@ -62,6 +62,7 @@ const createSchema = z.object({
   isGroup: z.boolean().optional(),
   userId: objectId.optional(), // 1:1 chat
   name: z.string().trim().min(1, 'Group name is required').max(80).optional(), // group
+  description: z.string().trim().max(200).optional(), // group
   members: z.array(objectId).max(100).optional(), // group
 });
 
@@ -72,7 +73,7 @@ router.post('/', validate(createSchema), async (req, res) => {
   if (body.isGroup) {
     if (!body.name) throw badRequest('Group name is required');
     const memberIds = [...new Set([...(body.members ?? []), self.id])];
-    if (memberIds.length < 3) throw badRequest('A group needs at least 2 other members');
+    if (memberIds.length < 2) throw badRequest('A group needs at least 1 other member');
 
     const connections = await getConnections(self);
     if (memberIds.some((id) => id !== self.id && !connections.has(id))) {
@@ -86,6 +87,7 @@ router.post('/', validate(createSchema), async (req, res) => {
     const conversation = await prisma.conversation.create({
       data: {
         name: body.name,
+        description: body.description || null,
         isGroup: true,
         Creater: creator?.name ?? self.email,
         users: { connect: memberIds.map((id) => ({ id })) },

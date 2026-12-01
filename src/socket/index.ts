@@ -23,6 +23,8 @@ const sendSchema = z
     // Only for documents: the original file name and size.
     fileName: z.string().trim().min(1).max(255).optional(),
     fileSize: z.number().int().min(0).max(100 * 1024 * 1024).optional(),
+    // Only for voice messages: length in seconds.
+    duration: z.number().int().min(0).max(3600).optional(),
     replyToId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
   })
   .refine((v) => v.body || v.image, 'Message is empty');
