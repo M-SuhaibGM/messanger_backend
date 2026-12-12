@@ -29,12 +29,22 @@ const upload = multer({
 
 const router = Router();
 
-// ?kind=image|video|audio  ->  { cloudName, apiKey, timestamp, signature, folder, allowed_formats } for a direct upload to Cloudinary
+const VIDEO_TRANSFORM_RE = /^(c_crop,g_north_west,x_\d+,y_\d+,w_[1-9]\d*,h_[1-9]\d*(,ac_none)?|ac_none)$/;
+
+// ?kind=image|video|audio&transformation=...  ->  { cloudName, apiKey, timestamp, signature, folder, allowed_formats } for a direct upload to Cloudinary
 router.get('/sign', requireAuth, uploadLimiter, (req, res) => {
   if (!uploadsEnabled) throw new HttpError(503, 'Uploads are not configured');
   const kind = req.query.kind;
   if (kind !== 'image' && kind !== 'video' && kind !== 'audio') throw badRequest('kind must be "image", "video" or "audio"');
-  res.json(signUpload(kind));
+  const rawTransform = req.query.transformation;
+  let transformation: string | undefined;
+  if (rawTransform !== undefined) {
+    if (kind !== 'video' || typeof rawTransform !== 'string' || !VIDEO_TRANSFORM_RE.test(rawTransform)) {
+      throw badRequest('Invalid video transformation');
+    }
+    transformation = rawTransform;
+  }
+  res.json(signUpload(kind, transformation));
 });
 
 // multipart/form-data, field name: "file"  ->  { url, width, height, type: 'image' | 'video' | 'file' }

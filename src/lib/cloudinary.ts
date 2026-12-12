@@ -28,12 +28,19 @@ const EAGER = {
 };
 
 /** Signed parameters for a direct browser -> Cloudinary upload. The API secret never leaves the server. */
-export function signUpload(kind: 'image' | 'video' | 'audio') {
+export function signUpload(kind: 'image' | 'video' | 'audio', transformation?: string) {
   const timestamp = Math.round(Date.now() / 1000);
   // Voice has no thumbnail to pre-build; its folder is how the apps tell it from a video.
   const params = kind === 'audio'
     ? { allowed_formats: ALLOWED_FORMATS.audio, folder: 'messenger/voice', timestamp }
-    : { allowed_formats: ALLOWED_FORMATS[kind], eager: EAGER[kind], eager_async: true, folder: 'messenger', timestamp };
+    : {
+        allowed_formats: ALLOWED_FORMATS[kind],
+        eager: EAGER[kind],
+        eager_async: true,
+        folder: 'messenger',
+        timestamp,
+        ...(transformation && { transformation }),
+      };
   return {
     ...params,
     cloudName: env.CLOUDINARY_CLOUD_NAME!,
